@@ -2,7 +2,7 @@ import { docker } from './docker.ts'
 
 // Runs on the image's Node, which can be an old one.
 async function stop(mark: string) {
-  const { appendFileSync, existsSync, readFileSync, readdirSync, statSync } = await import('node:fs')
+  const { appendFileSync, existsSync, readFileSync, readdirSync, readlinkSync, statSync } = await import('node:fs')
   const { setTimeout } = await import('node:timers/promises')
 
   const sockets = new Set<number>()
@@ -35,6 +35,11 @@ async function stop(mark: string) {
       }
     })
   }
+  const file = (pid: number, fd: number) => {
+    try { return readlinkSync(`/proc/${pid}/fd/${fd}`) } catch { return '' }
+  }
+  const printsInto = (pid: number, reader: number) =>
+    file(reader, 0).startsWith('pipe:') && [1, 2].some(fd => file(pid, fd) === file(reader, 0))
   function send(pid: number, signal: NodeJS.Signals) {
     try { process.kill(pid, signal) } catch { /* It has just ended. */ }
   }
@@ -46,20 +51,19 @@ async function stop(mark: string) {
   const first = before.find(({ parent }) => parent === 1)!.pid
   const known = new Set(before.map(({ command }) => command))
 
-  async function end(pids: number[], shells: number[] = []) {
+  async function end(pids: number[], shells: { pid: number; below: number[] }[] = []) {
     // A shell can exit with its foreground command and cut short a background worker's last write.
-    for (const pid of shells) send(pid, 'SIGSTOP')
+    for (const { pid } of shells) send(pid, 'SIGSTOP')
     for (const pid of pids) send(pid, 'SIGTERM')
     const limit = AbortSignal.timeout(10_000)
     // supervisord takes a second to start a server again, and a signal in that moment gets lost.
     for (let quiet = 0; quiet < 20; quiet++) {
       await setTimeout(100)
       const now = processes()
-      if (!now.some(({ pid }) => pids.includes(pid))) {
-        while (shells.length) send(shells.pop()!, 'SIGCONT')
-        // A script can still save something after its server. That is a command which did not run before.
-        if (!now.some(({ command }) => !known.has(command))) continue
-      }
+      const runs = (pid: number) => now.some(one => one.pid === pid)
+      for (const { pid, below } of shells) if (!below.some(runs)) send(pid, 'SIGCONT')
+      // A script can still save something after its server. That is a command which did not run before.
+      if (!pids.some(runs) && !now.some(({ command }) => !known.has(command))) continue
       if (limit.aborted) send(first, 'SIGKILL')
       quiet = -1
     }
@@ -76,7 +80,7 @@ async function stop(mark: string) {
   for (;;) {
     const now = processes()
     const waiting = parents.filter(pid => now.some(one => one.pid === pid))
-    const shells: number[] = []
+    const shells: { pid: number; below: number[] }[] = []
     // A shell does not pass SIGTERM on and takes its commands along, so they come first. npm only tells its shell.
     function commands(pid: number): number[] {
       const children = now.filter(({ parent }) => parent === pid)
@@ -86,10 +90,15 @@ async function stop(mark: string) {
         if (starter) return commands(starter.pid)
         if (children.length !== 1 || children[0]!.handlesStop) return [pid]
       }
-      if (children.length > 1) shells.push(pid)
-      return children.flatMap(child => commands(child.pid))
+      const below = children.flatMap(child => commands(child.pid))
+      // What the shell prints into, as after exec > >(tee log), has to outlive the shell too.
+      if (children.length > 1) shells.push({ pid, below: below.filter(child => !printsInto(pid, child)) })
+      return below
     }
-    await end(commands(waiting.at(-1) ?? first), shells)
+    const next = commands(waiting.at(-1) ?? first)
+    // An app can fail to save when tee or another reader of its output ends first. Most readers end by themselves after it.
+    const readers = next.filter(pid => now.some(one => one.pid !== pid && printsInto(one.pid, pid)))
+    for (const pids of [next.filter(pid => !readers.includes(pid)), readers]) if (pids.length) await end(pids, shells)
     last = waiting[0] ?? first
   }
 }
