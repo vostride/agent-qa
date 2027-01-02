@@ -81,8 +81,8 @@ export function publicStep(step: Step, result?: StepResult, environment: Record<
   return { ...step, body: parseValue(body) }
 }
 
-// The live recording precedes the first browser visit. Only show typed text once
-// the browser has identified a readable field on every attempt that reached it.
+// The live recording precedes the first browser visit. Show typed text only once
+// the browser has confirmed a readable field on every attempt that may have typed it.
 export function publicRecording<T extends Example & Pick<Recording, 'values'>>(recording: T, attempts: Trace[], environment: Record<string, string>): T {
   const { steps, control, values } = recording
   const observed = new Map<Step, StepResult>()
@@ -90,6 +90,7 @@ export function publicRecording<T extends Example & Pick<Recording, 'values'>>(r
   for (const trace of attempts) {
     if (trace.purpose === 'look' || !recording.checks.some(c => c.id === trace.check)) continue
     for (const { number, result } of trace.steps) {
+      if (result.outcome === 'not sent') continue
       const step = trace.control === 'with another step' && alternate?.number === number ? alternate.step : steps[number - 1]
       if (step?.do === 'type' && (!observed.has(step) || !readable(result))) observed.set(step, result)
     }
