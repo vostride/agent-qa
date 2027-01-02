@@ -21,8 +21,11 @@ export function literal(text: string) {
   })
 }
 
+export type Mask = (value: string, at: number, replacement: string) => string
+
 // Match the whole secret first. Only its overlap with the first occurrence of each requested phrase can be shown.
-export function maskAround(text: string, phrases: string[] = []) {
+export function maskAround(text: string, phrases: string[] | Mask = []): Mask {
+  if (typeof phrases === 'function') return phrases
   const spans = phrases.map(words => {
     const start = text.indexOf(words)
     return { start, end: start + words.length }
@@ -42,13 +45,13 @@ export function maskAround(text: string, phrases: string[] = []) {
   }
 }
 
-export function maskValue(text: string, match: string | RegExp, replacement: string, phrases?: string[]) {
-  if (!phrases?.length) return text.replaceAll(match, replacement)
+export function maskValue(text: string, match: string | RegExp, replacement: string, phrases?: string[] | Mask) {
+  if (!phrases || Array.isArray(phrases) && !phrases.length) return text.replaceAll(match, replacement)
   const mask = maskAround(text, phrases)
   return text.replaceAll(match, (part, at) => mask(part, at, replacement))
 }
 
-export function redact(text: string, environment: Record<string, string>, phrases?: string[]) {
+export function redact(text: string, environment: Record<string, string>, phrases?: string[] | Mask) {
   for (const [name, value] of Object.entries(environment)) {
     if (!/credential|key|pass|secret|token/i.test(name)) continue
     // A value such as “on” is no secret, and without it nobody could read the text any more

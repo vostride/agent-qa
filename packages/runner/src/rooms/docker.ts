@@ -73,6 +73,20 @@ export async function copyAsRoot(folder: string, to: string, signal: AbortSignal
   await run(tar, ['-cf', '-', ...asRoot, '--exclude=./.vostride', '-C', folder, '.'], { ...limits, receive })
 }
 
+// Check a named account before starting any program from the image. Read the file through the pipe only.
+export async function userId(container: string, name: string, signal: AbortSignal) {
+  let users = ''
+  await docker(['cp', '--quiet', '-L', container + ':/etc/passwd', '-'], {
+    signal,
+    // Read through EOF. Otherwise tar can exit at the first zero block while Docker still has the pipe open.
+    async receive(input) { users = await run(tar, ['--ignore-zeros', '-xOf', '-'], { signal, input }) },
+  })
+  // Docker ignores spaces before a name, also some that `trim` leaves. So the lowest ID of all lines that could be meant counts.
+  const ids = users.split('\n').map(line => line.split(':')).flatMap(([account, , id]) => id && account!.endsWith(name) ? [id] : [])
+  if (!ids.length || ids.some(id => /\D/.test(id))) throw new DockerError(`Cannot find the user ID of ${name} in the image.`)
+  return Math.min(...ids.map(Number))
+}
+
 export async function remove(container: string) {
   const signal = AbortSignal.timeout(30_000)
   while (!signal.aborted) {

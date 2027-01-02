@@ -1,7 +1,7 @@
 import type { Example, Recording, Step } from '@vostride/protocol/cases'
 import type { PlayedStep, StepResult, Trace } from '@vostride/protocol/facts'
 import { parseValue } from '@vostride/protocol/json'
-import { maskAround, maskValue, plain, redact } from './plain.ts'
+import { maskAround, maskValue, plain, redact, type Mask } from './plain.ts'
 
 const hidden = '[private]'
 const password = /pass[-_ ]?(?:word|wd|phrase|code)/i
@@ -31,7 +31,7 @@ export function diagnostic(text: string, environment: Record<string, string>) {
 }
 
 // A reading can return an app log. Keep literal characters that checks can distinguish.
-export function hideSecrets(text: string, environment: Record<string, string>, phrases?: string[]) {
+export function hideSecrets(text: string, environment: Record<string, string>, phrases?: string[] | Mask) {
   text = redact(text, environment, phrases)
   const field = maskAround(text, phrases)
   text = text.replaceAll(loggedField, (match, name, quote, separator, at) => {

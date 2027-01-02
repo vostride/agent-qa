@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test, vi } from 'vitest'
 import { projectOf } from '../extensions/git.ts'
-import { copyAsRoot, docker } from './docker.ts'
+import { copyAsRoot, docker, userId } from './docker.ts'
 import { reap } from './owner.ts'
 
 afterEach(() => { vi.unstubAllEnvs() })
@@ -31,6 +31,16 @@ esac`, { mode: 0o700 })
   expect(await projectOf(build)).toBe(files.path)
   expect(await docker(['version'])).toBe('yes')
   await copyAsRoot(build, 'book:/app', AbortSignal.timeout(5000))
+})
+
+test('the account lookup waits for Docker to close its pipe after the archive ends', async () => {
+  await using files = await mkdtempDisposable(join(tmpdir(), 'accounts-'))
+  vi.stubEnv('PATH', files.path + ':' + process.env.PATH)
+  await writeFile(join(files.path, 'passwd'), 'reader:x:1500:1500:Reader:/tmp:/bin/false\n')
+  await writeFile(join(files.path, 'docker'), `#!/bin/sh
+tar -cf - -C "$(dirname "$0")" passwd
+sleep 1`, { mode: 0o700 })
+  expect(await userId('manual', 'reader', AbortSignal.timeout(5000))).toBe(1500)
 })
 
 test('an interruption during cleanup leaves no other containers of a dead runner behind', async () => {
