@@ -222,12 +222,15 @@ describe.concurrent('an app in its container', () => {
   })
 
   const beside = (code: string) => (folder: string) => writeFile(join(folder, 'beside.mjs'), code)
+  const worker = saves('worker', { port: 3000, ms: 1500 })
   test.each([
     ['node --watch', ['node', '--watch', 'server.mjs'], '', ['server']],
     ['node --watch behind yarn', ['yarn', 'exec', 'node', '--', '--watch', 'server.mjs'], '', ['server']],
     ['a supervisor that starts it again', ['node', 'beside.mjs'], supervisor, ['server']],
     ['a script that saves something after it', ['sh', '-c', 'node server.mjs; sleep 3 && touch /tmp/saved/script'], '', ['script', 'server']],
     ['a script with another server', ['sh', '-c', 'node server.mjs & node beside.mjs; exit $?'], saves('beside', { port: 3000, ms: 3000 }), ['beside', 'server']],
+    ['a background worker beside a foreground command', ['sh', '-c', 'node server.mjs & node beside.mjs & tail -f /dev/null'], worker, ['server', 'worker']],
+    ['a background worker beside node --watch', ['sh', '-c', 'node beside.mjs & node --watch server.mjs'], worker, ['server', 'worker']],
     ['a script behind yarn with another server', ['yarn', 'exec', '--', 'sh', '-c', '(node server.mjs &); node beside.mjs; exit $?'], saves('beside', { port: 3000, ms: 3000 }), ['beside', 'server']],
     ['a script that never ends', ['sh', '-c', 'node server.mjs & while true; do sleep 60; done'], '', ['server']],
   ])('ends with its data complete when its server leaves %s', async (_name, command, code, saved) => {

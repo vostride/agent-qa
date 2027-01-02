@@ -46,14 +46,20 @@ async function stop(mark: string) {
   const first = before.find(({ parent }) => parent === 1)!.pid
   const known = new Set(before.map(({ command }) => command))
 
-  async function end(pids: number[]) {
+  async function end(pids: number[], shells: number[] = []) {
+    // A shell can exit with its foreground command and cut short a background worker's last write.
+    for (const pid of shells) send(pid, 'SIGSTOP')
     for (const pid of pids) send(pid, 'SIGTERM')
     const limit = AbortSignal.timeout(10_000)
     // supervisord takes a second to start a server again, and a signal in that moment gets lost.
     for (let quiet = 0; quiet < 20; quiet++) {
       await setTimeout(100)
-      // A script can still save something after its server. That is a command which did not run before.
-      if (!processes().some(({ pid, command }) => pids.includes(pid) || !known.has(command))) continue
+      const now = processes()
+      if (!now.some(({ pid }) => pids.includes(pid))) {
+        while (shells.length) send(shells.pop()!, 'SIGCONT')
+        // A script can still save something after its server. That is a command which did not run before.
+        if (!now.some(({ command }) => !known.has(command))) continue
+      }
       if (limit.aborted) send(first, 'SIGKILL')
       quiet = -1
     }
@@ -63,22 +69,28 @@ async function stop(mark: string) {
   await end([server.pid])
 
   // Whoever started the server comes next, such as node --watch behind npm. nginx may have left its script.
-  const waiting = [first]
-  for (let { parent } = server; parent > 1; { parent } = before.find(({ pid }) => pid === parent)!) waiting.splice(-1, 0, parent)
+  const parents: number[] = []
+  for (let { parent } = server; parent > 1; { parent } = before.find(({ pid }) => pid === parent)!) parents.push(parent)
   // The container ends with its first process and takes this one along.
   let last: number | undefined
   for (;;) {
     const now = processes()
+    const waiting = parents.filter(pid => now.some(one => one.pid === pid))
+    const shells: number[] = []
     // A shell does not pass SIGTERM on and takes its commands along, so they come first. npm only tells its shell.
     function commands(pid: number): number[] {
       const children = now.filter(({ parent }) => parent === pid)
-      const tellsShell = children.length === 1 && !children[0]!.handlesStop
-      const ends = now.find(one => one.pid === pid)!.handlesStop && !tellsShell
-      return ends || !children.length ? [pid] : children.flatMap(child => commands(child.pid))
+      if (!children.length || pid === last) return [pid]
+      if (now.find(one => one.pid === pid)!.handlesStop) {
+        const starter = children.find(child => waiting.includes(child.pid))
+        if (starter) return commands(starter.pid)
+        if (children.length !== 1 || children[0]!.handlesStop) return [pid]
+      }
+      if (children.length > 1) shells.push(pid)
+      return children.flatMap(child => commands(child.pid))
     }
-    const next = waiting.find(pid => now.some(one => one.pid === pid))!
-    await end(next === last ? [next] : commands(next))
-    last = next
+    await end(commands(waiting.at(-1) ?? first), shells)
+    last = waiting[0] ?? first
   }
 }
 
