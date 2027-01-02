@@ -497,6 +497,7 @@ test.each([
   ['a named icon', '', '', `tools.innerHTML = '<button aria-label="Print"><svg width="14" height="14"></svg></button>'`, 'Juniper'],
   ['a new link', '', '', `tools.innerHTML = '<a href="/print">Print</a>'`, 'Juniper'],
   ['a late button', '', '', `setTimeout(() => { tools.innerHTML = '<button>Print</button>' }, 40)`, 'Juniper'],
+  ['a new submit field', '', '', `tools.innerHTML = '<input type="submit" value="Print">'`, 'Juniper'],
 ])('a row can show another action on hover with %s', async (_kind, hidden, shown, enter, record) => {
   const requests: string[] = []
   await using app = await site((path, response) => {
@@ -517,12 +518,25 @@ test.each([
   expect(requests).toEqual(['/juniper'])
 })
 
-test.each(['inside', 'beside'])('a list item reveals a hint %s its link on hover', async where => {
-  const hint = '<span> in another tab</span>'
+test.each(['tab', 'treeitem', 'option', 'link'])('a %s can show a button of its own on hover', async role => {
+  const requests: string[] = []
+  await using app = await site((path, response) => {
+    if (path !== '/') requests.push(path)
+    response.end(`<style>div:not(:hover) > button { display: none }</style>${['Laurel', 'Juniper'].map(name => `
+      <div role="${role}" tabindex="0" onclick="location.href='/${name}'">${name} <button aria-label="Close">×</button></div>`).join('')}`)
+  })
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  await done(client, { as, do: 'click', name: 'Juniper', role })
+  expect(requests).toEqual(['/Juniper'])
+})
+
+test.each(['inside', 'beside', 'right behind'])('a list item reveals a hint %s its link on hover', async where => {
+  const hint = where === 'right behind' ? '<span>in another tab</span>' : '<span> in another tab</span>'
   await using app = await site((path, response) => response.end(path === '/' ? `
     <style>li:not(:hover) span { display: none }</style>
     <ul><li>Tea <a href="/tea">Details</a></li>
-      <li>Coffee <a href="/coffee">Details${where === 'inside' ? hint : ''}</a>${where === 'beside' ? hint : ''}</li></ul>` : 'Details'))
+      <li>Coffee <a href="/coffee">Details${where === 'beside' ? '' : hint}</a>${where === 'beside' ? hint : ''}</li></ul>` : 'Details'))
   await using client = await person(browser, { ...app.settings, javaScript: false })
   await client.open('/')
   const { view } = await done(client, { as, do: 'click', name: 'Details', role: 'link', in: { record: 'Coffee Details' } })
@@ -535,6 +549,13 @@ test.each([
     'Juniper', '<span class="date">12 May</span><button class="more">Print</button>'],
   ['an arrow written by CSS', 'a:hover::after { content: " →" }', 'Juniper', 'Free'],
   ['a tooltip written by CSS', 'td:hover::after { content: attr(data-tip) }', 'Juniper', 'Free'],
+  ['a hint right behind the name', 'tr:not(:hover) .more { display: none }', 'Juniper<span class="more">copy</span>', 'Free'],
+  ['a date right behind the status', 'tr:hover .date { visibility: hidden }', 'Juniper', 'Seat F Free<span class="date">12 May</span>'],
+  ['an icon with a title', 'tr:not(:hover) .more { display: none }', 'Juniper',
+    'Free <button class="more"><svg width="14" height="14"><title>Print</title></svg></button>'],
+  ['a submit field', 'tr:not(:hover) .more { display: none }', 'Juniper', 'Free <input class="more" type="submit" value="Print">'],
+  ['fields and a list', 'tr:not(:hover) .more { display: none }', 'Juniper', `Free <span class="more"><input size="2" value="1" aria-label="Copies">
+    <input type="password" size="4" value="maple" aria-label="Code"> <select aria-label="Send"><option>By post<option>By mail</select></span>`],
 ])('a row stays the same on hover beside %s', async (_kind, css, name, state) => {
   const requests: string[] = []
   await using app = await site((path, response) => {
@@ -600,6 +621,7 @@ test.each([
   ['first.remove()', 'Free'],
   ['first.remove()', 'Free', '<a href="/tickets/12/edit">Edit</a>'],
   ['first.remove()', 'Free', '<button>Show 2 files</button>'],
+  ['first.remove()', 'Free', '<button aria-label="2">2</button>'],
   ['warning.hidden = false', 'Free', '<button>Notify</button>'],
   ["state.textContent = 'Paid today'", 'Paid', '<a href="/today">Edit</a>'],
   ["state.textContent = 'Free today'", 'Free', '<span>Free today</span>'],

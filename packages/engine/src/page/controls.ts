@@ -34,13 +34,13 @@ export function interceptInput() {
   }
 }
 
-type Part = { text: string, words: string, visible: boolean, otherControl?: string, generated?: boolean }
+type Part = { text: string, words: string, visible: boolean, inside: boolean, otherControl?: string, generated?: boolean }
 type Binding = { record: string, attributes: string, appearance: string, parts: Part[] }
 
 // Even on a pinned element, the last pointer move can change what row it acts on.
 // Compare it from before the final reading until the first actual input reaches the page.
-export function guardBinding(element: Element, { coveredBy, previous }: {
-  coveredBy: ReturnType<typeof obstruction>, previous?: { initial?: Binding, original?: Binding, pointed: boolean }
+export function guardBinding(element: Element, { coveredBy, privateFields, previous }: {
+  coveredBy: ReturnType<typeof obstruction>, privateFields: string, previous?: { initial?: Binding, original?: Binding, pointed: boolean }
 }) {
   const root = element.getRootNode() as Document | ShadowRoot
   const roots = new Set([document, root])
@@ -56,11 +56,11 @@ export function guardBinding(element: Element, { coveredBy, previous }: {
     return link.href
   }
 
-  const controls = 'button, a[href], [role="button"], [role="link"]'
+  const controls = 'button, input[type="submit"], input[type="button"], a[href], [role="button"], [role="link"]'
   function part(node: Element, text: string, words = text): Part {
     const control = node.closest(controls)
     return {
-      text, words, visible: node.checkVisibility({ visibilityProperty: true }),
+      text, words, visible: node.checkVisibility({ visibilityProperty: true }), inside: element.contains(node),
       // With everything it says, because a control that is already there must not get another name.
       otherControl: control && !control.contains(element)
         ? JSON.stringify([control.textContent, [control, ...control.querySelectorAll('*')].flatMap(facts)], normalize) : undefined,
@@ -71,6 +71,7 @@ export function guardBinding(element: Element, { coveredBy, previous }: {
     return [
       ...(node.ariaLabelledByElements ?? []).map(label => label.textContent),
       node.getAttribute('aria-label'), node.getAttribute('alt'),
+      node instanceof SVGElement && node.querySelector(':scope > title')?.textContent,
       // Beside text a title is only a tooltip.
       !node.textContent.trim() && node.getAttribute('title'),
     ].filter(Boolean)
@@ -90,10 +91,19 @@ export function guardBinding(element: Element, { coveredBy, previous }: {
     ].filter(Boolean)
   }
 
+  // The reading shows what is in a field and every option of a list.
+  function contentOf(node: Element) {
+    if (node.matches(privateFields)) return '[private]'
+    if (node instanceof HTMLSelectElement) return Array.from(node.options, option => option.label).join(' ')
+    if (node instanceof HTMLInputElement && ['checkbox', 'file', 'hidden', 'radio'].includes(node.type)) return
+    if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) return node.value
+  }
+
   function details(node: Element) {
     const found = facts(node)
-    // Check addresses and field values here, but only labels can add words to the reading.
-    return found.length || node.matches(controls) ? [part(node, JSON.stringify(found, normalize), labelsOf(node).join(' '))] : []
+    // Check addresses here too, but only what the reading shows can add words to it.
+    const words = [...labelsOf(node), contentOf(node)].filter(Boolean).join(' ')
+    return found.length || node.matches(controls) ? [part(node, JSON.stringify(found, normalize), words)] : []
   }
 
   function normalize(_: string, value: unknown) {
@@ -272,16 +282,16 @@ export function guardBinding(element: Element, { coveredBy, previous }: {
         return at === -1
       }).join(' ')
     }
-    function change(includeOthers: boolean) {
+    function change(counts: (part: Part) => boolean) {
       function words(binding?: Binding) {
-        return binding?.parts.filter(part => part.visible && part.words && (includeOthers || !part.otherControl)).map(part => part.words) ?? []
+        return binding?.parts.filter(part => part.visible && part.words && counts(part)).map(part => part.words) ?? []
       }
       const before = words(initial)
       const after = words(original)
       return { shown: without(after, before), hidden: without(before, after) }
     }
-    // Another button can add to the row's text but not to the name of this button.
-    return { name: change(false), row: change(true) }
+    // Another button can add to the row's text, but to the name only from inside, such as Close in a tab.
+    return { name: change(part => part.inside || !part.otherControl), row: change(() => true) }
   }
   // Leaving the previous control can change a destination before pointerover.
   // Only the appearance of the row can be attributed to the pointer.

@@ -3,6 +3,7 @@ import type { ElementHandle, JSHandle, Page } from 'playwright-core'
 import { tabFor, type Look, type PageNode, type Person } from './context.ts'
 import { boxes } from './look.ts'
 import { atBox, guardBinding, obstruction, optionFor, saveScroll } from './page/controls.ts'
+import { privateFields } from './page/fields.ts'
 import { nodes as all, noRow, scope } from './scope.ts'
 
 export { all }
@@ -24,14 +25,29 @@ function words(text: string): string[] {
   return text.match(/[\p{L}\p{M}\p{N}]+|\S/gu) ?? []
 }
 
+// Without a space before it, a hint ends up in the same word, as in "Openin a new tab".
+// Two numbers stay one word, because "Order 12" isn't "Order 1" with a hint.
+function split(text: string, known: string[], hint?: string[]) {
+  const fits = (word: string) => !hint || hint.includes(word)
+  return words(text).flatMap(word => {
+    if (known.includes(word) || hint?.includes(word)) return [word]
+    for (let at = 1; at < word.length; at++) {
+      const [head, tail] = [word.slice(0, at), word.slice(at)]
+      if (/\p{N}$/u.test(head) && /^\p{N}/u.test(tail)) continue
+      if (known.includes(head) && fits(tail) || fits(head) && known.includes(tail)) return [head, tail]
+    }
+    return [word]
+  })
+}
+
 // A visible word can account for only one change. "Free today" beside the
 // button cannot also explain "Free" becoming "Free today" in the row.
-function explains({ shown, hidden }: Change, before: string, after: string) {
-  const added = words(shown)
-  const removed = words(hidden)
-  const remaining = words(after)
+function explains(before: string, after: string, change?: Change) {
+  const added = change && words(change.shown)
+  const removed = words(change?.hidden ?? '')
+  const remaining = split(after, words(before), added)
   let from = 0
-  for (const word of words(before)) {
+  for (const word of split(before, words(after), removed)) {
     const at = remaining.indexOf(word, from)
     if (at === -1) {
       const gone = removed.indexOf(word)
@@ -42,6 +58,8 @@ function explains({ shown, hidden }: Change, before: string, after: string) {
       from = at
     }
   }
+  // Until the browser has compared the row, there can be any other words.
+  if (!added) return true
   for (const word of remaining) {
     const at = added.indexOf(word)
     if (at === -1) return false
@@ -53,10 +71,9 @@ function explains({ shown, hidden }: Change, before: string, after: string) {
 // Adapted from agent-qa 0.3.16's strict-match and binding checks.
 function same(a: PageNode, b: PageNode, effect?: Effect | 'unknown') {
   if (a.role !== b.role || a.url !== b.url || a.headings.length !== b.headings.length) return false
-  // Until the browser has compared the row, the name can only have more words.
-  if (effect === 'unknown') return explains({ shown: b.name, hidden: '' }, a.name, b.name)
+  if (effect === 'unknown') return explains(a.name, b.name)
   function agrees(change: Change | undefined, before?: string, after?: string) {
-    return before === after || !!change && before !== undefined && after !== undefined && explains(change, before, after)
+    return before === after || !!change && before !== undefined && after !== undefined && explains(before, after, change)
   }
   return agrees(effect?.name, a.name, b.name) && agrees(effect?.row, a.record, b.record) &&
     a.headings.every((heading, i) => agrees(effect?.row, heading, b.headings[i]))
@@ -193,7 +210,7 @@ export async function control(person: Person, tab: string | undefined, before: L
   if (!first) return controlChanged
   const { element } = first
   const cover = handles.use(await element.evaluateHandle(obstruction))
-  const guard = handles.use(await element.evaluateHandle(guardBinding, { coveredBy: cover, previous }))
+  const guard = handles.use(await element.evaluateHandle(guardBinding, { coveredBy: cover, privateFields, previous }))
   handles.defer(async () => {
     try {
       await guard.evaluate(state => state.stop())
