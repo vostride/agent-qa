@@ -493,6 +493,8 @@ const over = 'position:absolute;inset:0;width:100%;height:100%;margin:0;padding:
 test.each([
   ['checkbox', '<label><input type="checkbox">Weekly summary</label>'],
   ['switch', '<label for="weekly">Weekly summary</label><button id="weekly" role="switch" aria-checked="true"></button>'],
+  ['switch with a fallback role', `<p id="weekly">Weekly summary</p>
+    <span role="switch checkbox" aria-labelledby="weekly" aria-checked="true" style="display:block;width:32px;height:16px"></span>`],
   ['submit input', '<p>Weekly summary</p><input type="submit" value="Weekly summary">'],
   ['button under a file input', `<div style="position:relative;width:fit-content"><button>Weekly summary</button><input type="file" aria-label="Attachment" style="${over}"></div>`],
 ])('a %s can repeat the heading above it', async (_, control) => {
@@ -503,6 +505,20 @@ test.each([
   await using client = await person(browser, { address: app.url, proxy: app.url, signal })
   const view = await client.open('/settings')
   expect(select({ as, lines: true, in: { heading: 'Weekly summary' } }, view)).toEqual(value(['Sent on Fridays', 'Weekly summary']))
+  expect(select({ as, lines: true, in: { heading: 'Language' } }, view)).toEqual(value(['English']))
+})
+
+test('a switch prints its state while its label repeats the heading', async () => {
+  await using app = await site(`<main><h2>Language</h2><p>English</p>
+    <h2>Snow alert</h2><p>Once a day</p><p id="alert">Snow alert</p>
+    <button role="switch" aria-labelledby="alert" aria-checked="true"><span aria-hidden="true">On</span></button>
+    <h2>Units</h2><p>Metric</p></main>`)
+  const { signal } = new AbortController()
+  await using browser = await start(signal)
+  await using client = await person(browser, { address: app.url, proxy: app.url, signal })
+  const view = await client.open('/settings')
+  expect(select({ as, role: 'switch', name: 'Snow alert' }, view)).toEqual(value(true))
+  expect(select({ as, lines: true, in: { heading: 'Snow alert' } }, view)).toEqual(value(['Once a day', 'Snow alert', 'On']))
   expect(select({ as, lines: true, in: { heading: 'Language' } }, view)).toEqual(value(['English']))
 })
 

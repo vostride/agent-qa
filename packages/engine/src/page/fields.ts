@@ -82,8 +82,18 @@ export function pageDetails(privateInputs: Element[]) {
   // A section can end at its container even if nothing after it has visible text.
   const roots = [document, ...components]
   const seen = new Set<Element>()
-  const sections = new Map<string, string[] | undefined>()
+  type LinesByBox = Record<string, string[] | undefined>
+  const sections: LinesByBox = {}
+  const controlLines: LinesByBox = {}
+  function remember(byBox: LinesByBox, node: Element, box = boxOf(node)) {
+    const content = linesOf(node)
+    // A title can fill its card and a transparent file input can cover a button. Only use lines that agree.
+    const conflict = Object.hasOwn(byBox, box) && byBox[box]?.join('\n') !== content.join('\n')
+    byBox[box] = conflict ? undefined : content
+  }
+  const controls = 'input, button, ' + ['button', 'checkbox', 'radio', 'switch'].map(role => `[role~="${role}" i]`).join()
   for (const root of roots) {
+    for (const control of root.querySelectorAll(controls)) remember(controlLines, control)
     for (const heading of root.querySelectorAll('h1, h2, h3, h4, h5, h6, [role~="heading" i]')) {
       for (let node = heading; node && node !== document.body && !seen.has(node); node = parentOf(node)) {
         seen.add(node)
@@ -95,22 +105,15 @@ export function pageDetails(privateInputs: Element[]) {
           const parent = parentOf(node)
           if (getComputedStyle(parent).display.startsWith('inline') || boxOf(parent) !== box) continue
         }
-        const content = linesOf(node)
-        // A card can hold just its title and a badge that takes up no space. Then both share a box, and neither counts.
-        const conflict = sections.has(box) && sections.get(box)?.join('\n') !== content.join('\n')
-        sections.set(box, conflict ? undefined : content)
+        remember(sections, node, box)
       }
     }
   }
-  // The accessibility tree looks the same whether a control prints its name or takes it from a label or an input's value.
-  const controls = 'input, button, ' + ['button', 'checkbox', 'radio', 'switch'].map(role => `[role="${role}" i]`).join()
-  const byBox = Map.groupBy(roots.flatMap(root => Array.from(root.querySelectorAll(controls))), boxOf)
-  const unprinted = Array.from(byBox).filter(([, sharing]) => !sharing.some(control => linesOf(control).length)).map(([box]) => box)
   const things = 'input, textarea, button, select, img, svg, canvas, video, iframe, [contenteditable]'
   return {
     base: document.baseURI,
-    sections: [...sections],
-    unprinted,
+    sections,
+    controlLines,
     privateRoles: privateInputs.flatMap(element => element.getAttribute('role')?.toLowerCase().split(/\s+/) ?? []),
     lines,
     empty: !lines.length && !roots.some(root => Array.from(root.querySelectorAll(things))
