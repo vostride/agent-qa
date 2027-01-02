@@ -474,6 +474,33 @@ test('a link in the navigation and a button with the same label do not move a se
   expect(lines('Reviews')).toEqual(value(['0 reviews yet', 'Reviews']))
 })
 
+test('a field can repeat a heading that also labels a button', async () => {
+  await using app = await site(`<main><h2>Overview</h2><p>One trip</p>
+    <h2>Sunset cruise</h2><p>Meet at six</p>
+    <button>Change <span style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)">Sunset cruise</span></button>
+    <form><input aria-label="Trip" value="Sunset cruise"></form>
+    <h2>Seats</h2><p>Two left</p></main>`)
+  const { signal } = new AbortController()
+  await using browser = await start(signal)
+  await using client = await person(browser, { address: app.url, proxy: app.url, signal })
+  const view = await client.open('/trips')
+  expect(select({ as, lines: true, in: { heading: 'Sunset cruise' } }, view)).toEqual(value(['Meet at six', 'Change', 'Sunset cruise']))
+  expect(select({ as, lines: true, in: { heading: 'Overview' } }, view)).toEqual(value(['One trip']))
+  expect(select({ as, role: 'textbox', name: 'Trip' }, view)).toEqual(value('Sunset cruise'))
+})
+
+test('an editor prints a line before the heading even when a textarea repeats it afterwards', async () => {
+  await using app = await site(`<main><h2>Draft</h2>
+    <div role="textbox" aria-label="Preview" contenteditable>Day tours</div><p>Not published</p>
+    <h2>Day tours</h2><textarea aria-label="Title">Day tours</textarea><p>Three seats</p></main>`)
+  const { signal } = new AbortController()
+  await using browser = await start(signal)
+  await using client = await person(browser, { address: app.url, proxy: app.url, signal })
+  const view = await client.open('/trips')
+  expect(select({ as, lines: true, in: { heading: 'Draft' } }, view)).toEqual(value(['Day tours', 'Not published']))
+  expect(select({ as, lines: true, in: { heading: 'Day tours' } }, view)).toEqual(value(['Three seats']))
+})
+
 test('a missing image after a refused form leaves the explanation under its heading readable', async () => {
   await using app = await site('<form method="post"><button>Join</button></form>',
     '<main><h1>Wait list closed</h1><p>No seats left.<br>Try tomorrow.</p></main><img src="/times" alt="Ferry">')
@@ -543,9 +570,12 @@ test.each([
   expect(select({ as, lines: true, in: { heading: 'Next sailing' } }, view)).toEqual(value(['Next sailing', 'At noon']))
 })
 
-test('an inline wrapper cannot turn a later paragraph into the heading', async () => {
+test.each([
+  ['paragraph', '<p>Dates</p>'],
+  ['text editor', '<div role="textbox" contenteditable style="white-space:pre"> Dates </div>'],
+])('an inline wrapper cannot turn a later %s into the heading', async (_, repeated) => {
   await using app = await site(`<main><h2>Trips</h2><p>Open</p>See <span><span role="heading" aria-level="2">Dates</span></span>
-    <p>Dates</p><p>Tuesday</p></main><img alt="Map">`)
+    ${repeated}<p>Tuesday</p></main><img alt="Map">`)
   const { signal } = new AbortController()
   await using browser = await start(signal)
   await using client = await person(browser, { address: app.url, proxy: app.url, signal })

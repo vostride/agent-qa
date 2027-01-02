@@ -160,28 +160,34 @@ function lines(page: Look, heading?: string): Selection {
   const container = tree.findLast(node => node.lines && nodes(node.children).some(child => child === start))
   const rendered = container?.lines ?? page.lines
   const all = container ? nodes(container.children).toArray() : tree
-  const end = all.slice(all.indexOf(start) + 1).find(node => !node.headings.includes(heading)
-    && (node.role === 'heading' || (!node.children.length && node.text)))
   // Find the boundaries in rendered text, keeping line breaks, spaces and table cells as seen.
   const normalize = (line: string) => line.trim().replaceAll(/\s+/g, ' ')
   const normalized = rendered.map(normalize)
+  const printed = (node: PageNode) => node.lines?.map(normalize) ?? [node.text || node.name]
+  const end = all.slice(all.indexOf(start) + 1).find(node => !node.headings.includes(heading)
+    && (node.role === 'heading' || (!node.children.length && printed(node).some(Boolean))))
   function position(target: PageNode) {
-    // A picture can repeat a title in its name without printing another copy.
-    const title = target.role === 'heading' ? target.lines : undefined
-    const parts = title?.map(normalize) ?? [target.text || target.name]
+    const parts = printed(target)
     const text = parts[0]
     if (!text) return -1
     const [match, other] = normalized.keys().filter(i => parts.every((part, j) => normalized[i + j] === part)).take(2)
     if (match === undefined) return -1
-    if (other === undefined && (title || !all.some(node => node !== target && !node.children.length && node.text === text))) return match
+    if (other === undefined) {
+      if (target.role === 'heading' && target.lines) return match
+      if (!all.some(node => node !== target && !node.children.length && printed(node).includes(text))) return match
+    }
     if (parts.length > 1) return -1
-    // Earlier links can share a line. Count inline text, excluding image descriptions.
-    const hasText = (node: PageNode) => !node.children.length && node.role !== 'img' && node.text.includes(text)
-    const labels = all.filter(hasText)
+    // Links can share a line. An editor can repeat the title on several lines.
+    let count = 0
+    let before = 0
+    for (const node of all) {
+      if (node === target) before = count
+      if (node.children.length || node.role === 'img') continue
+      for (const line of printed(node)) if (line.includes(text)) count++
+    }
     const places = normalized.keys().filter(i => normalized[i]!.includes(text)).toArray()
-    if (places.length !== labels.length) return -1
-    const before = all.slice(0, all.indexOf(target)).filter(hasText)
-    const i = places[before.length]
+    if (places.length !== count) return -1
+    const i = places[before]
     return i !== undefined && normalized[i] === text ? i : -1
   }
   const first = position(start)

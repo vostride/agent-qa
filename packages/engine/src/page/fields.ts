@@ -9,12 +9,16 @@ export function readFields(elements: Element[], privateFields: string) {
     }
     if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
       if (element.type === 'file') return {}
-      return { value: element.value }
+      // The page's innerText includes editor text but omits native field values.
+      return { value: element.value, lines: [] }
     }
     const value = element.getAttribute('aria-valuetext') ?? element.getAttribute('aria-valuenow')
     if (value !== null) return { value }
     if (element instanceof HTMLProgressElement && element.hasAttribute('value')) return { value: String(element.value) }
-    if (element instanceof HTMLElement && element.isContentEditable) return { value: element.innerText }
+    if (element instanceof HTMLElement && element.isContentEditable) {
+      const value = element.innerText
+      return { value, lines: value.split('\n').filter(line => line.trim()) }
+    }
     return {}
   }
   return elements.map(element => {
