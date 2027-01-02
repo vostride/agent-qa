@@ -217,7 +217,7 @@ async function destination(socket: Socket) {
 }
 
 type Refused = { person: string; address: string; why: string }
-type Options = { id: string; address: string; people: Iterable<string>; signal: AbortSignal }
+type Options = { id: string; address: string; origins?: string[]; people: Iterable<string>; signal: AbortSignal }
 export type People = Awaited<ReturnType<typeof connectPeople>>
 
 // Every container serves the same address, so each person gets a proxy that leads to their app and nowhere else.

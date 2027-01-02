@@ -132,7 +132,7 @@ test('a name has single hyphens between its words, so that no two keys share a v
 test('each call between the runner and an extension has a checked answer', () => {
   expect(load.params.parse({ settings: { shop: 'pines' }, standIn: 'test' }).settings.shop).toBe('pines')
   expect(load.result.parse({
-    readings: {}, steps: {}, searches: {}, events: ['test_start'], tracker: false, keys: {}, settings: {},
+    readings: {}, steps: {}, searches: {}, events: ['test_start'], endCount: 0, tracker: false, keys: {}, settings: {},
   }).events).toEqual(['test_start'])
   const app = { url: 'http://127.0.0.1:8080', data: '/data', people: { lee: '/lee' }, origins: [] }
   expect(start.params.parse({ port: 20001, folder: '/service', app }).app).toEqual(app)
@@ -141,6 +141,6 @@ test('each call between the runner and an extension has a checked answer', () =>
   // A column that isn't there in a row
   expect(JSON.stringify(read.result.parse([{ count: 1, unit: undefined }]))).toBe('[{"count":1}]')
   expect(quiet.result.parse({ problem: 'No reply.' })).toEqual({ problem: 'No reply.' })
-  expect(exec.params.parse({ command: ['echo', 'Hello'] }).command).toHaveLength(2)
+  expect(exec.params.parse({ call: 'a', command: ['echo', 'Hello'] }).command).toHaveLength(2)
   expect(log.result.parse(['Hello'])).toEqual(['Hello'])
 })

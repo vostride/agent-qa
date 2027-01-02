@@ -1,8 +1,11 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { setImmediate } from 'node:timers/promises'
-import { mark, quiet, read, start, step } from '@vostride/protocol/extension'
-import { handle } from '@vostride/protocol/talk'
-import { unavailable, type Extension, type Part } from './offers.ts'
+import { exec, log, mark, openCalls, quiet, read, start, step } from '@vostride/protocol/extension'
+import { handle, type Peer } from '@vostride/protocol/talk'
+import { limit } from '../../limit.ts'
+import { signIn } from './app.ts'
+import { explain } from './explain.ts'
+import type { Extension, Part } from './offers.ts'
 import { watch } from './quiet.ts'
 
 type Use = { name: string, input: Record<string, string>, as: string }
@@ -40,22 +43,83 @@ async function listeners(appPort: number, host?: string) {
   return ports
 }
 
-export function inTest({ readings, steps, starts }: Extension, host?: string) {
+export function inTest({ readings, steps, starts }: Extension, ask: Peer['call'], host?: string) {
   let current = { url: '', data: '' }
-  const app = {
-    get url() { return current.url },
-    get data() { return current.data },
-    get exec() { return unavailable('app.exec') },
-    get log() { return unavailable('app.log') },
-    get as() { return unavailable('app.as') },
-  }
+  let signedIn: ReturnType<typeof signIn>
+  const send = limit(openCalls)
   let stepNumber: number | undefined
   const idle = watch(() => stepNumber)
+
+  async function execute(kind: 'step' | 'reading', use: Use, call: string, signal: AbortSignal) {
+    const part = find(kind, kind === 'step' ? steps : readings, use)
+    const pending = new Set<Promise<unknown>>()
+    let failed: Error | undefined
+    let closed = false
+    let used = false
+
+    // Observe a rejection immediately, even if the author never awaits it or catches it.
+    function track<T>(work: () => Promise<T>) {
+      const site = new Error()
+      if (closed) {
+        site.message = 'The handler had already ended. Wait for every command, log and request that it starts.'
+        failed ??= site
+        // Left unhandled, a call from a timer ends the extension with its line instead of being lost.
+        return Promise.reject<T>(site)
+      }
+      const result = work()
+      pending.add(result)
+      void result.then(() => pending.delete(result), cause => {
+        site.cause = cause
+        failed ??= site
+        pending.delete(result)
+      })
+      return result
+    }
+    const app = {
+      ...current,
+      exec: (...command: string[]) => track(() => send(async () => {
+        if (!command[0] || command.some(word => typeof word !== 'string' || word.includes('\0'))) {
+          throw new Error('Give app.exec the program and its arguments as separate strings.')
+        }
+        return ask(exec, { call, command }, signal)
+      }, { signal })),
+      log: () => track(() => send(() => ask(log, { call }, signal), { signal })),
+      as: (person: string) => (path: string, init?: RequestInit) => track(() => signedIn(person)(path, {
+        ...init, signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal,
+      })),
+    }
+    const test = {
+      app,
+      get as() {
+        if (!closed) used = true
+        return use.as
+      },
+    }
+    let value
+    let thrown: { error: unknown } | undefined
+    try {
+      value = await part.execute(use.input, test)
+    } catch (error) {
+      thrown = { error }
+    }
+    closed = true
+    await Promise.allSettled(pending)
+    if (thrown && (!failed || thrown.error !== failed.cause)) {
+      if (failed) throw new Error(explain(thrown.error) + ' ' + explain(failed))
+      throw thrown.error
+    }
+    if (failed) throw failed
+    if (kind === 'step' && !used && use.as !== 'visitor') {
+      throw new Error(`“${use.name}” does not use “as”. For this step write visitor instead of “${use.as}”.`)
+    }
+    return value
+  }
   return [
-    handle(start, async ({ port, folder, app: given }) => {
-      current = given
-      for (const { begin } of starts) await begin({ port, app, folder })
-      const appPort = Number(new URL(app.url).port)
+    handle(start, async ({ port, folder, app: given }, { signal }) => {
+      current = { url: given.url, data: given.data }
+      signedIn = signIn({ ...given, signal })
+      for (const { begin } of starts) await begin({ port, app: { ...current }, folder })
+      const appPort = Number(new URL(current.url).port)
       const ports = await listeners(appPort, host)
       if (ports.has(appPort)) throw new Error('An extension is listening on the app’s port. Listen on the port that test_start gives you.')
       if (host && !ports.has(port) && starts.length) throw starts[0]!.missing
@@ -66,8 +130,8 @@ export function inTest({ readings, steps, starts }: Extension, host?: string) {
       return null
     }),
     handle(quiet, idle),
-    handle(read, async use => {
-      const result = await find('reading', readings, use).execute(use.input, { as: use.as, app })
+    handle(read, async (use, { id, signal }) => {
+      const result = await execute('reading', use, use.call ?? id, signal)
       const answer = read.result.safeParse(result)
       if (answer.success) return answer.data
       // JSON would silently turn dates into text and NaN into null. Point to the cell without echoing its contents.
@@ -80,8 +144,8 @@ export function inTest({ readings, steps, starts }: Extension, host?: string) {
       }
       throw new Error(`“${use.name}” has to return a text, number, boolean or null, a list of them, or rows with one of them in each column`)
     }),
-    handle(step, async use => {
-      await find('step', steps, use).execute(use.input, { as: use.as, app })
+    handle(step, async (use, { id, signal }) => {
+      await execute('step', use, use.call ?? id, signal)
       return null
     }),
   ]

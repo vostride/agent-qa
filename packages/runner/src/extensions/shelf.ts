@@ -5,9 +5,10 @@ import type { Archive } from '../rooms/data.ts'
 import { findImage } from '../rooms/docker.ts'
 import { options } from '../rooms/holder.ts'
 import { loadExtension } from './load.ts'
+import type { Program } from './room.ts'
 
 type Setup = { before: string, run: string, signal: AbortSignal, say?: (line: string) => void }
-type Known = { problem?: string, code?: string, settings?: Record<string, string>, offers?: Offers }
+type Known = { problem?: string, code?: Program, settings?: Record<string, string>, offers?: Offers }
 
 // What an extension registers and no check calls yet. Nothing of it may be passed over in silence.
 function unsupported({ searches, tracker, events }: Offers) {

@@ -6,11 +6,12 @@ import type { Lookup, Recipe } from '@vostride/protocol/base'
 import { load, mark, quiet, start } from '@vostride/protocol/extension'
 import type { Peer } from '@vostride/protocol/talk'
 import { fill, named, type Addresses } from '../fill.ts'
-import { diagnostic, hidePrivate } from '../inputs.ts'
+import { diagnostic, hidePrivate, hideSecrets } from '../inputs.ts'
 import { dataFolder, restore, serviceFolder } from '../rooms/data.ts'
 import { docker, DockerError } from '../rooms/docker.ts'
 import type { Holder } from '../rooms/holder.ts'
-import { limits, startExtension, type Process } from './process.ts'
+import { callbacks, type Evidence } from './callbacks.ts'
+import { CallbackError, limits, startExtension, type Process } from './process.ts'
 import { openRoom } from './room.ts'
 import type { Shelf } from './shelf.ts'
 
@@ -25,6 +26,7 @@ export async function openServices({ addresses, recipe, origins, shelf, run, sig
   const environment = Object.fromEntries(Object.entries(recipe.environment).map(([key, value]) => [key, fill(value, addresses)]))
   const required = named(recipe)
   const app = { url: 'http://127.0.0.1:8080', data: dataFolder, people: recipe.people, origins }
+  let container: string | undefined
   const lines: string[] = []
   const tooLong = 'The app log is larger than 8 MB.'
   let logBytes = 1
@@ -37,11 +39,16 @@ export async function openServices({ addresses, recipe, origins, shelf, run, sig
       lines.push(tooLong)
     } else lines.push(line)
   }
+  function log() {
+    if (logBytes > limits.bytes) throw new CallbackError(tooLong)
+    return [...lines]
+  }
   // The app or another service can repeat a private input long after the call that supplied it.
   const privateValues = new Set<string>()
+  const mask = (text: string) => diagnostic(hidePrivate(text, privateValues), environment)
   await using opened = new AsyncDisposableStack()
   await using blank = await mkdtempDisposable(join(tmpdir(), 'vostride-'))
-  const parts = new Map<string, Process>()
+  const parts = new Map<string, Process & { call(evidence?: Evidence): Peer['call'] }>()
   const containers = new Map<string, string>()
   const failed = new Map<string, string>()
   let trouble: DockerError | undefined
@@ -54,7 +61,10 @@ export async function openServices({ addresses, recipe, origins, shelf, run, sig
       await docker(['cp', '--quiet', '-a', blank.path, `${id}:${serviceFolder}`], { signal })
       const seed = !empty && shelf.seeds.get(name)
       if (seed) await restore(seed, id, run, signal, serviceFolder)
-      const part = opened.use(startExtension({ container: id, name, role: 'test', host: required.has(name) ? host : undefined, environment, signal, privateValues }))
+      const { handlers, call } = callbacks({ container: () => container, keep, log, mask }, signal)
+      const part = opened.use(startExtension({
+        container: id, name, role: 'test', handlers, host: required.has(name) ? host : undefined, environment, signal, privateValues,
+      }))
       const offers = await part.within(10)(load, { settings: shelf.settings(name), standIn: crypto.randomUUID() })
       // Cases were written for what it offered when it was loaded alone.
       if (!isDeepStrictEqual(offers, shelf.offers(name))) throw new Error(part.problem('It registers something else in a test than without one. Register the same each time.'))
@@ -63,7 +73,7 @@ export async function openServices({ addresses, recipe, origins, shelf, run, sig
         failed.set(name, part.problem('Nothing is listening on its port. Add a test_start handler to listen on the port it gets.'))
         return
       }
-      parts.set(name, part)
+      parts.set(name, { ...part, call: evidence => call(part, evidence) })
       containers.set(name, id)
     } catch (error) {
       if (error instanceof DockerError) trouble ??= error
@@ -95,7 +105,9 @@ export async function openServices({ addresses, recipe, origins, shelf, run, sig
   let asked: Promise<unknown> | undefined
   return {
     network: holder.network, addresses, origins, lookups: (): Lookup[] => [],
-    app: undefined as string | undefined, containers, seeds: shelf.seeds,
+    get app() { return container },
+    set app(id: string | undefined) { container = id },
+    containers, seeds: shelf.seeds,
     async finish() {
       const issues = await Promise.all(parts.values().map(part => part.finish()))
       parts.clear()
@@ -113,24 +125,19 @@ export async function openServices({ addresses, recipe, origins, shelf, run, sig
         return ended() ?? (error as Error).message
       }
     },
-    keep,
-    log() {
-      if (logBytes > limits.bytes) throw new Error(tooLong)
-      return [...lines]
-    },
+    keep, log,
     // Mask a multi-line header before taking the tail, even when its name falls outside the last ten lines.
-    publicLog: (log: string[] = lines) => log.length ? diagnostic(hidePrivate(log.join('\n'), privateValues), environment).split('\n') : [],
+    publicLog: (log: string[] = lines) => log.length ? mask(log.join('\n')).split('\n') : [],
     // Keep the first match for each "says" check. Other fields can echo the same password.
     hide(phrases: string[]) {
       const missing = new Set(phrases)
       return (text: string, expected = false) => {
-        if (!privateValues.size) return text
         const found = missing.values().filter(words => text.includes(words)).toArray()
         for (const words of found) missing.delete(words)
-        return expected ? text : hidePrivate(text, privateValues, found)
+        return expected ? text : hideSecrets(hidePrivate(text, privateValues, found), environment, found)
       }
     },
-    call: (name: string): Peer['call'] => part(name).within(30),
+    call: (name: string, evidence?: Evidence) => part(name).call(evidence),
     async [Symbol.asyncDispose]() {
       // When the time is over, the attempt still asks what the app waited for. Later this end must not look like a failure.
       await Promise.allSettled([asked])

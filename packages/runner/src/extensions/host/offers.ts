@@ -4,6 +4,7 @@ import { explain, place } from './explain.ts'
 
 export type Part = { description: string, parameters?: Record<string, string>, execute(input: Record<string, string>, test: object): unknown }
 type Start = (start: { port: number, folder: string, app: { url: string, data: string } }) => unknown
+type End = (run: object) => unknown
 type Search = { description: string, execute(change: object): unknown }
 type Tracker = { open(bug: object): unknown, close(ticket: object): unknown }
 type Given = { settings: Record<string, string>, standIn: string }
@@ -27,7 +28,7 @@ export function offers() {
   const settings = new Map<string, { description: string, place: string }>()
   const keys = new Map<string, { address: string, description: string }>()
   const starts: { begin: Start, missing: Error }[] = []
-  const ends: Start[] = []
+  const ends: End[] = []
   let tracker: Tracker | undefined
 
   function check(kind: string, all: Map<string, unknown>, name: string, description: unknown) {
@@ -58,10 +59,10 @@ export function offers() {
     const filled = (name: string) => Object.hasOwn(values, name)
     const unfilled = () => settings.entries().find(([name]) => !filled(name))
     const vostride = {
-      on(event: string, handler: Start) {
+      on(event: string, handler: Start | End) {
         if (event !== 'test_start' && event !== 'run_end') throw new Error(`There is no event “${event}”, only test_start and run_end`)
         if (typeof handler !== 'function') throw new Error(`Give ${event} a function`)
-        if (event === 'run_end') ends.push(handler)
+        if (event === 'run_end') ends.push(handler as End)
         // Keep the line where the service was registered, in case it never listens.
         else starts.push({ begin: handler, missing: new Error('Nothing is listening at its address. Listen on the port that test_start gives you, without a host.') })
       },
@@ -112,9 +113,9 @@ export function offers() {
       readings: parts(readings), steps: parts(steps),
       searches: Object.fromEntries(searches.entries().map(([name, { description }]) => [name, { description }])),
       events: [...(starts.length ? ['test_start' as const] : []), ...(ends.length ? ['run_end' as const] : [])],
-      tracker: !!tracker, settings: Object.fromEntries(settings), keys: Object.fromEntries(keys),
+      endCount: ends.length, tracker: !!tracker, settings: Object.fromEntries(settings), keys: Object.fromEntries(keys),
     }
   }
-  return { readings, steps, starts, load }
+  return { readings, steps, starts, searches, ends, get tracker() { return tracker }, load }
 }
 export type Extension = ReturnType<typeof offers>

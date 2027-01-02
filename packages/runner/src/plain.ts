@@ -21,13 +21,42 @@ export function literal(text: string) {
   })
 }
 
-export function redact(text: string, environment: Record<string, string>) {
+// Match the whole secret first. Only its overlap with the first occurrence of each requested phrase can be shown.
+export function maskAround(text: string, phrases: string[] = []) {
+  const spans = phrases.map(words => {
+    const start = text.indexOf(words)
+    return { start, end: start + words.length }
+  }).toSorted((a, b) => a.start - b.start)
+  return (value: string, at: number, replacement: string) => {
+    const until = at + value.length
+    let shown = ''
+    for (const { start, end } of spans) {
+      if (start >= until) break
+      if (start < 0 || end <= at) continue
+      if (at < start) shown += replacement
+      shown += text.slice(Math.max(at, start), Math.min(end, until))
+      if (end >= until) return shown
+      at = end
+    }
+    return shown + replacement
+  }
+}
+
+export function maskValue(text: string, match: string | RegExp, replacement: string, phrases?: string[]) {
+  if (!phrases?.length) return text.replaceAll(match, replacement)
+  const mask = maskAround(text, phrases)
+  return text.replaceAll(match, (part, at) => mask(part, at, replacement))
+}
+
+export function redact(text: string, environment: Record<string, string>, phrases?: string[]) {
   for (const [name, value] of Object.entries(environment)) {
     if (!/credential|key|pass|secret|token/i.test(name)) continue
     // A value such as “on” is no secret, and without it nobody could read the text any more
-    for (const line of value.split('\n')) if (line.length > 5) text = text.replaceAll(line, `[${name}]`)
+    for (const line of value.split('\n')) if (line.length > 5) text = maskValue(text, line, `[${name}]`, phrases)
   }
-  return text.replaceAll(/(\w:\/\/[^\s/:@]*):[^\s/@]+@/g, '$1:[password]@')
+  const mask = maskAround(text, phrases)
+  return text.replaceAll(/(\w:\/\/[^\s/:@]*:)([^\s/@]+)@/g, (_, prefix, value, at) =>
+    prefix + mask(value, at + prefix.length, '[password]') + '@')
 }
 
 // Decode escaped characters inside strings without parsing or rounding the numbers beside them.

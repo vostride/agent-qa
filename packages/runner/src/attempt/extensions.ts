@@ -4,7 +4,9 @@ import { ofExtension, readingKeys, type Check, type Example, type Expected, type
 import { read, step, type Answer, type Value } from '@vostride/protocol/extension'
 import { Reading, type StepResult } from '@vostride/protocol/worker'
 import { elapsedMs } from '../clock.ts'
+import type { Evidence } from '../extensions/callbacks.ts'
 import type { Services } from '../extensions/services.ts'
+import { DockerError } from '../rooms/docker.ts'
 
 type Facts = Pick<Reading, 'id' | 'expectation' | 'check' | 'attempt' | 'build'>
 
@@ -56,9 +58,9 @@ export function usedBy({ steps, readings, control }: Example) {
   return [...names]
 }
 
-function call(services: Services | undefined, name: string) {
+function call(services: Services | undefined, name: string, evidence?: Evidence) {
   if (!services) throw new Error(`The check uses no extension “${name}”.`)
-  return services.call(name)
+  return services.call(name, evidence)
 }
 
 // One person missing the expected value is normal. Only a complete check can implicate a silent service.
@@ -98,6 +100,7 @@ export async function readExtension(
   for (let before: string | undefined; ;) {
     const problem = await services?.quiet()
     if (problem) return Reading.parse({ ...about, state: 'not read', reason: problem })
+    const started = elapsedMs()
     let reply: Reading
     try {
       const answer = await call(services, extension)(read, { name, input, as })
@@ -105,6 +108,7 @@ export async function readExtension(
       reply = Reading.parse({ ...about, state: 'read', value })
     } catch (error) {
       signal.throwIfAborted()
+      if (error instanceof DockerError) throw error
       reply = Reading.parse({ ...about, state: error instanceof NotThere ? 'not there' : 'not read', reason: (error as Error).message })
     }
     if (reply.state === 'read' && (!fits || fits(reply))) {
@@ -121,17 +125,21 @@ export async function readExtension(
       if (late.aborted || !services) return reply
       before = undefined
     }
-    await setTimeout(before !== undefined && fits ? 1000 : 500, undefined, { signal })
+    // A slow reading can hold the app's database lock for the entire call.
+    await setTimeout(Math.max(before !== undefined && fits ? 1000 : 500, Math.ceil(elapsedMs() - started)), undefined, { signal })
   }
 }
 
-export async function useExtension(services: Services | undefined, signal: AbortSignal, { do: part, as, with: input = {} }: ExtensionStep): Promise<StepResult> {
+export async function useExtension(
+  services: Services | undefined, signal: AbortSignal, { do: part, as, with: input = {} }: ExtensionStep, evidence: Evidence,
+): Promise<StepResult> {
   const [extension, name] = split(part)
   try {
-    await call(services, extension)(step, { name, input, as })
+    await call(services, extension, evidence)(step, { name, input, as })
     return { outcome: 'done' }
   } catch (error) {
     signal.throwIfAborted()
+    if (error instanceof DockerError) throw error
     return { outcome: 'unknown', because: (error as Error).message }
   }
 }

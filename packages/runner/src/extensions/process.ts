@@ -1,12 +1,13 @@
 import { once } from 'node:events'
 import { aborted } from 'node:util'
-import { exec, load, log, read, step, uncaught } from '@vostride/protocol/extension'
+import { exec, load, log, openCalls, read, step, uncaught } from '@vostride/protocol/extension'
 import { codes, talk, type Handler, type Peer, type TalkError } from '@vostride/protocol/talk'
 import { diagnostic, hidePrivate, sensitive } from '../inputs.ts'
 import { remove, spawnDocker } from '../rooms/docker.ts'
 
 export const program = '/mnt'
-export const limits = { bytes: 8 * 1024 ** 2, calls: 8 }
+export const limits = { bytes: 8 * 1024 ** 2, calls: openCalls }
+export class CallbackError extends Error {}
 type Options = {
   container: string, name: string, host?: string, handlers?: Handler[], role?: 'test' | 'after', signal: AbortSignal,
   environment: Record<string, string>, privateValues?: Set<string>
@@ -53,6 +54,7 @@ export function startExtension({
   }
   const peer = talk({
     input: child.stdout, output: child.stdin, handlers, limits, onInvalid: stop,
+    tell: error => error instanceof CallbackError ? error.message : 'Internal error',
     allow: method => loaded && (role === 'test' ? method === log.method || method === exec.method : role === 'after' && method === 'http'),
   })
   child.stderr.setEncoding('utf8').on('data', (text: string) => {
@@ -77,14 +79,14 @@ export function startExtension({
   }
   const problem = (why: string) => failure(why, said)
 
-  const within = (seconds: number, until = signal): Peer['call'] => async (method, params) => {
+  const within = (seconds: number, until = signal, timeout?: AbortSignal): Peer['call'] => async (method, params) => {
     until.throwIfAborted()
     if (status) throw new Error(problem(status))
     if (method.method === read.method || method.method === step.method) {
       const { input } = read.params.parse(params)
       for (const [key, value] of Object.entries(input)) if (value && sensitive(key)) privateValues.add(value)
     }
-    const limit = AbortSignal.any([until, AbortSignal.timeout(seconds * 1000)])
+    const limit = AbortSignal.any([until, timeout ?? AbortSignal.timeout(seconds * 1000)])
     try {
       const answer = await peer.call(method, params, limit)
       if (method.method === load.method) loaded = true

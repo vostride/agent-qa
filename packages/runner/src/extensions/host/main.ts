@@ -2,7 +2,7 @@ import { writeSync } from 'node:fs'
 import { Socket } from 'node:net'
 import { pathToFileURL } from 'node:url'
 import { load, uncaught } from '@vostride/protocol/extension'
-import { handle, talk } from '@vostride/protocol/talk'
+import { handle, talk, type Peer } from '@vostride/protocol/talk'
 import { explain, exported, place } from './explain.ts'
 import { offers } from './offers.ts'
 import { inTest } from './test.ts'
@@ -22,7 +22,7 @@ process.stdin.on('close', () => process.exit())
 
 // Runs in a closed container, one process for each extension.
 const extension = offers()
-talk({
+const peer: Peer = talk({
   input: process.stdin, output: new Socket({ fd: 3, readable: false }), tell: explain,
   handlers: [
     handle(load, async given => {
@@ -35,6 +35,6 @@ talk({
       }
       return await extension.load(begin, given)
     }),
-    ...inTest(extension, process.argv[3]),
+    ...inTest(extension, (...args) => peer.call(...args), process.argv[3]),
   ],
 })

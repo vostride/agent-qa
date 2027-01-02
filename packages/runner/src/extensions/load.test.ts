@@ -47,6 +47,7 @@ test('an extension lists all that it offers with descriptions, and nothing of it
         vostride.registerSearch('two readers', { description: 'Two readers want one book. ' + token, execute: never })
         vostride.registerTracker({ open: never, close: never })
         vostride.on('run_end', never)
+        vostride.on('run_end', never)
       }`,
   })
   expect(await desk.load('loans')).toEqual({
@@ -56,7 +57,7 @@ test('an extension lists all that it offers with descriptions, and nothing of it
       readings: { overdue: { description: 'Every loan that is late, the oldest first.', parameters: { reader: 'The name of the reader' } } },
       steps: { remind: { description: 'Waits a day and writes to http://desk.internal:8080/api', parameters: {} } },
       searches: { 'two readers': { description: expect.stringMatching(/^Two readers want one book\. vostride-[\da-f-]{36}-token$/) } },
-      events: ['test_start', 'run_end'], tracker: true,
+      events: ['test_start', 'run_end'], endCount: 2, tracker: true,
       settings: {
         desk: { description: 'The address of the desk', place: 'loans.ts:9' },
         note: { description: 'A line below each reminder', place: 'loans.ts:10' },

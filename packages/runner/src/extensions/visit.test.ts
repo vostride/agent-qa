@@ -414,6 +414,80 @@ test('losing the reply to a payment ends the visit without repeating the step', 
   expect(room.visit.trace.failures).toMatchObject([{ kind: 'extension' }])
 })
 
+test('diagnosing a failed extension step never repeats a request to its service', async () => {
+  await using room = await openVisit({
+    environment: { RATE: 'http://{rates.host}:{rates.port}/quote' },
+    server: `
+      import { createServer } from 'node:http'
+      let ready = false
+      createServer(async (_, response) => {
+        if (ready) response.statusCode = (await fetch(process.env.RATE)).status
+        ready = true
+        response.end('Store')
+      }).listen(8080, () => console.log('Open'))
+    `,
+    extensions: {
+      rates: `
+        import { createServer } from 'node:http'
+        export default api => {
+          let requests = 0
+          api.on('test_start', ({ port }) => createServer((_, reply) => {
+            console.error('Quote request ' + ++requests)
+            reply.writeHead(500).end()
+          }).listen(port))
+          api.registerStep('refresh', { description: 'Refresh the quote', async execute(_, { app, as }) {
+            if (!(await app.as(as)('/')).ok) throw Error('No quote')
+          } })
+        }
+      `,
+    },
+  })
+  await room.visit.step({ as: 'visitor', do: 'rates refresh' })
+  expect(room.visit.trace.failures).toMatchObject([{ kind: 'extension', details: expect.stringContaining('Quote request 1') }])
+  expect(room.visit.trace.details).not.toContain('Quote request 2')
+})
+
+test.each(['request', 'job'])('an app that exits explains why the %s of an extension failed', { timeout: 120_000 }, async how => {
+  const setup = {
+    server: `
+      import { createServer } from 'node:http'
+      createServer(({ url }, response) => {
+        if (url === '/print') {
+          console.error('No paper for the receipt')
+          process.exit(3)
+        }
+        response.end('Store')
+      }).listen(8080, () => console.log('Open'))
+    `,
+    uses: ['printer'],
+    extensions: {
+      printer: `export default api => {
+        const part = {
+          description: 'Print the receipt', parameters: { how: 'How' },
+          async execute({ how }, { app, as }) {
+            if (how === 'request') return (await app.as(as)('/print')).status
+            return await app.exec('node', '-e', "fetch('http://127.0.0.1:8080/print')")
+          }
+        }
+        api.registerStep('print', part)
+        api.registerReading('receipt', part)
+      }`,
+    },
+  }
+  await using first = await openVisit(setup)
+  await using second = await openVisit(setup)
+  const input = { as: 'visitor', with: { how } }
+  const [step, reading] = await Promise.all([
+    first.visit.step({ ...input, do: 'printer print' }),
+    second.visit.read({ ...input, read: 'printer receipt' }),
+  ])
+  expect(step?.result.outcome).toBe('unknown')
+  expect(reading?.state).not.toBe('read')
+  for (const { visit } of [first, second]) {
+    expect(visit.trace.failures).toMatchObject([{ kind: 'exit', exitCode: 3, lastLines: expect.arrayContaining(['No paper for the receipt']) }])
+  }
+})
+
 test('stopping during a step keeps its uncertain outcome and removes the containers', async () => {
   await using room = await openVisit({
     server: shop, uses: ['payments'],

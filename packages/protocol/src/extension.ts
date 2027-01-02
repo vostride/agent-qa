@@ -6,6 +6,7 @@ export const Name = z.string().regex(/^[a-z\d]+(?:-[a-z\d]+)*$/, 'Use small lett
 
 // A service can throw outside a call. Its error follows the ordinary log on stderr.
 export const uncaught = '\n[uncaught exception]\n'
+export const openCalls = 8
 
 // Every call between vostride and the process of an extension, which runs in a closed container.
 const text = z.string()
@@ -26,7 +27,7 @@ export const load = {
   result: z.strictObject({
     readings: z.record(text, part), steps: z.record(text, part),
     searches: z.record(text, z.strictObject({ description: text })),
-    events: z.array(z.enum(['test_start', 'run_end'])), tracker: z.boolean(),
+    events: z.array(z.enum(['test_start', 'run_end'])), endCount: z.int().nonnegative(), tracker: z.boolean(),
     settings: z.record(text, z.strictObject({ description: text, place: text })),
     keys: z.record(text, z.strictObject({ address: text, description: text })),
   }),
@@ -42,7 +43,8 @@ export const start = {
   }),
   result: z.strictObject({ listens: z.boolean() }),
 } as const
-const use = z.strictObject({ name: text, input: texts, as: text })
+// The runner gives a handler a fresh id for callbacks, even when two calls use the same extension.
+const use = z.strictObject({ name: text, input: texts, as: text, call: text.optional() })
 export const read = { method: 'read', params: use, result: z.union([value, z.array(value), z.array(row)]) } as const
 export type Answer = z.infer<typeof read.result>
 export const step = { method: 'step', params: use, result: z.null() } as const
@@ -55,5 +57,5 @@ export const quiet = {
 } as const
 
 // Calls from the extension to the runner.
-export const exec = { method: 'exec', params: z.strictObject({ command: z.array(text).nonempty() }), result: text } as const
-export const log = { method: 'log', params: z.strictObject({}), result: z.array(text) } as const
+export const exec = { method: 'exec', params: z.strictObject({ call: text, command: z.array(text).nonempty() }), result: text } as const
+export const log = { method: 'log', params: z.strictObject({ call: text }), result: z.array(text) } as const

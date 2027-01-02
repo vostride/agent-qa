@@ -1,7 +1,7 @@
 import type { Example, Recording, Step } from '@vostride/protocol/cases'
 import type { PlayedStep, StepResult, Trace } from '@vostride/protocol/facts'
 import { parseValue } from '@vostride/protocol/json'
-import { plain, redact } from './plain.ts'
+import { maskAround, maskValue, plain, redact } from './plain.ts'
 
 const hidden = '[private]'
 const password = /pass[-_ ]?(?:word|wd|phrase|code)/i
@@ -16,27 +16,31 @@ const sqliteToken = String.raw`(?<=\bunrecognized )token: "`
 const loggedField = new RegExp(
   String.raw`\b(?!${sqliteToken})((?i:(?:set-)?cookie|(?:proxy-)?authorization|\w*(?:token|${password.source})|pass|pwd?))(["']?)(\s*:\s*)(?:${quoted}|\[(?:${quoted}|[^\]"'])*\]?)`, 'g')
 
-export function hidePrivate(text: string, values: ReadonlySet<string>, phrases: string[] = []) {
+export function hidePrivate(text: string, values: ReadonlySet<string>, phrases?: string[]) {
   for (const value of values) {
     // A short PIN can also be a digit of an unrelated price or line number.
     const match = /^\d+$/.test(value) ? new RegExp(`(?<![\\d.])${value}(?!\\d|\\.\\d)`, 'g') : value
-    if (!phrases.length) {
-      text = text.replaceAll(match, hidden)
-      continue
-    }
-    // A "says" check needs its literal words, even inside a longer message. Mask other occurrences.
-    const spans = phrases.map(words => ({ start: text.indexOf(words), length: words.length }))
-    text = text.replaceAll(match, (part, at: number) => spans.some(({ start, length }) =>
-      start >= 0 && start <= at && at + part.length <= start + length) ? part : hidden)
+    text = maskValue(text, match, hidden, phrases)
   }
   return text
 }
 
 // A live tool reply can show an error before it reaches the journal.
 export function diagnostic(text: string, environment: Record<string, string>) {
-  return redact(plain(text), environment)
-    .replaceAll(loggedField, '$1$2$3$2[redacted]$2')
-    .replaceAll(/\b((?:set-cookie|cookie|authorization|proxy-authorization):)[^\n]*/gi, '$1 [redacted]')
+  return hideSecrets(plain(text), environment)
+}
+
+// A reading can return an app log. Keep literal characters that checks can distinguish.
+export function hideSecrets(text: string, environment: Record<string, string>, phrases?: string[]) {
+  text = redact(text, environment, phrases)
+  const field = maskAround(text, phrases)
+  text = text.replaceAll(loggedField, (match, name, quote, separator, at) => {
+    const prefix = name + quote + separator
+    return prefix + field(match.slice(prefix.length), at + prefix.length, quote + '[redacted]' + quote)
+  })
+  const header = maskAround(text, phrases)
+  return text.replaceAll(/\b((?:set-cookie|cookie|authorization|proxy-authorization):)([^\n]*)/gi, (_, name, value, at) =>
+    name + header(value, at + name.length, ' [redacted]'))
 }
 
 export function publicMiss({ details, remedy }: NonNullable<PlayedStep['missed']>, environment: Record<string, string>) {

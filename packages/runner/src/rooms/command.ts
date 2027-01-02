@@ -133,6 +133,10 @@ function lines(text: string) {
   return text.slice(-4000).trimEnd().split('\n').slice(-20).join('\n')
 }
 
+export function lastLines(stdout: string, stderr: string) {
+  return [lines(stdout), lines(stderr)].filter(Boolean).join('\n')
+}
+
 export async function command({ container, signal, argv, script }: Request) {
   signal.throwIfAborted()
   const input = new PassThrough()
@@ -163,8 +167,7 @@ export async function command({ container, signal, argv, script }: Request) {
     const stdout = reply.toString('utf8', start, start + out)
     const stderr = reply.toString('utf8', start + out, start + out + err)
     const output = reply.toString('utf8', start + out + err)
-    const lastLines = [lines(stdout), lines(stderr)].filter(Boolean).join('\n')
-    return { stdout, stderr, output, exitCode, timedOut, leftovers, lastLines }
+    return { stdout, stderr, output, exitCode, timedOut, leftovers, lastLines: lastLines(stdout, stderr) }
   } catch (error) {
     throw new DockerError('Could not follow the command to its end.', { cause: error })
   } finally {

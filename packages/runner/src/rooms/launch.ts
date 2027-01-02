@@ -176,7 +176,7 @@ type Health = { cause: Cause; status?: number; exitCode?: number; lastLines: str
 export type App = {
   id: string
   address: string
-  beginAction(mark?: number, since?: number): void
+  beginAction(mark?: number, since?: number, step?: number): void
   arrived(mark: number): Promise<boolean>
   warnings(cause: Cause): number
   health(probe: boolean): Promise<Health>

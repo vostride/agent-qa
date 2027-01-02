@@ -166,7 +166,7 @@ export async function openBuild(setup: Start): Promise<Open> {
     get build() { return build },
     services, origins: services?.origins ?? [], lookups: () => services?.lookups() ?? [],
     address: app.address,
-    beginAction: (mark, since) => app.beginAction(mark, since),
+    beginAction: (mark, since, step) => app.beginAction(mark, since, step),
     arrived: mark => app.arrived(mark),
     warnings: cause => app.warnings(cause),
     health: async probe => stopped ? { cause: 'app', lastLines: [], stopped: true } : await app.health(probe),

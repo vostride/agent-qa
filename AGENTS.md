@@ -220,7 +220,7 @@ The same placeholders work in `start` and `ready`. Each extension runs in a sepa
 
 For example, save the subscriptions from the old build's first start in `folder`. Keep incoming webhooks in memory so that each attempt starts with an empty list. A restart or update within an attempt replaces only the app, so the service keeps its address, files and webhooks.
 
-Loading an extension and running `test_start` each have ten seconds. A step or reading has 30 seconds. The 8 MB limit applies separately to each message, the extension's printed output and the app log. If the extension times out or sends too much, vostride stops it and keeps the results of other checks. A reading marks an oversized app log as unavailable.
+Loading an extension and running `test_start` each have ten seconds. A step or reading has 30 seconds, excluding time spent running commands. The 8 MB limit applies separately to each message, the extension's printed output and the app log. If the extension times out or sends too much, vostride stops it and keeps the results of other checks. A reading marks an oversized app log as unavailable.
 
 Suppose publishing an article sends `{"event":"published","article":{"title":"Tides"}}`. After the step that publishes it, use these fields in your recording to check that it arrived exactly once.
 
@@ -247,7 +247,23 @@ An extension can also be a folder with an `index.ts`, such as `.vostride/extensi
 
 vostride first loads each extension by itself, without your app or a network, and reports a mistake with its file and line. If the recipe names that extension, nothing begins. If only a case uses it, the result for that case is **could not check**. Your app's variables, such as `process.env.DATABASE_URL`, are only there in a handler, for example in `test_start` or `execute`.
 
-The [SDK types](packages/sdk/sdk.d.ts) describe the interface under development. This version supports `test_start`, settings, and steps and readings with the app's URL and data directory. It reports an error if an extension uses an unsupported part, such as `run_end`. If the service fails during a test, the result is **could not check**.
+The [SDK types](packages/sdk/sdk.d.ts) describe the interface under development. This version supports `test_start`, settings, steps and readings. It reports an error if an extension uses an unsupported part, such as `run_end`. If the service fails during a test, the result is **could not check**.
+
+### Run a job in the app
+
+Copy [jobs.ts](examples/jobs.ts) to `.vostride/extensions/jobs.ts` in the old build. Its step runs `node jobs/remind.mjs --day 2027-01-15` in the build being tested. Its reading opens `shop.db` in the app's data folder. Add these fields to the recording to check the amount owed by Lind.
+
+```json
+"steps": [{ "as": "visitor", "do": "jobs remind", "with": { "day": "2027-01-15" }, "deciding": true }],
+"readings": { "sent": { "as": "visitor", "read": "jobs reminders", "with": { "customer": "Lind" }, "column": ["Amount"] } },
+"checks": [{ "id": "amount", "reading": "sent", "equals": ["17.5"] }]
+```
+
+In `execute(input, { app, as })`, use `app.url` for the address and `app.data` for the live files. Open the database anew for each reading and close it promptly. A restart or update replaces the app while the extension keeps running.
+
+`app.exec('node', 'jobs/remind.mjs', '--day', day)` takes separate arguments and returns standard output. Each command has 30 seconds. After a minute the handler can't start another one. A failure throws with the last lines of both outputs. The run saves each step command and its result. `await app.log()` gives all lines from the app and both outputs of step commands since the attempt began, including before a restart.
+
+For a step that uses a person's sign-in, call `await app.as(as)('/orders', { method: 'POST' })`. Each person keeps their own cookies. The reply is a Fetch response, so check its status. Write `"as": "visitor"` for a step that ignores `as`. Wait for every command, log and request you start. If one rejects, the handler fails, even if you forgot to await it or caught the error.
 
 ## If your app sends mail
 

@@ -13,6 +13,7 @@ type Evidence = {
   after?: StepResult['after']
   status?: number
   uncertain?: boolean
+  handlerFailed?: boolean
   incomplete?: boolean
   final?: boolean
   // Who acted at the same moment
@@ -62,18 +63,20 @@ export async function diagnose(app: App & Pick<ActiveBuild, 'services'>, people:
   const response = [evidence, after].find(item => item?.status && item.status >= 500)
   const status = response?.status
   const blank = after?.empty && after.scriptErrors?.length ? after.scriptErrors : undefined
-  const probe = !status && !blank && (unreachable || !!uncertain)
+  // A handler can have called the start page itself. Check the container without repeating that request.
+  const probe = !evidence.handlerFailed && !status && !blank && (unreachable || !!uncertain)
   const where = { id: crypto.randomUUID(), step, kept }
   const ended = app.services?.ended()
   if (ended) return { ...where, kind: 'extension', details: ended }
   // What the page asks for in the background can fail because an extension did.
   const background = !!app.services && missing.some(f => f.kind === 'response' && f.status >= 500)
-  if (!status && !blank && !probe && !background && !evidence.final && !(blocked && evidence.incomplete)) return
+  const failed = !!status || !!blank || probe || background || !!evidence.handlerFailed
+  if (!failed && !evidence.final && !(blocked && evidence.incomplete)) return
 
   // The line that explains an answer can arrive after it
   await app.arrived(people.mark())
   const info = await app.health(probe)
-  const problem = await app.services?.quiet(!!status || !!blank || !!probe || background || info.exitCode !== undefined)
+  const problem = await app.services?.quiet(failed || info.exitCode !== undefined)
   if (problem) return { ...where, kind: 'extension', details: problem }
   if (info.stopped) return
   const place = response && 'path' in response ? response.path : evidence.place ?? after?.path ?? '/'

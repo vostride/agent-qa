@@ -4,10 +4,10 @@ import { DockerError } from '../rooms/docker.ts'
 import { bundle } from './bundle.ts'
 import { extensionFile, settingsOf } from './files.ts'
 import { startExtension } from './process.ts'
-import { openRoom } from './room.ts'
+import { openRoom, type Program } from './room.ts'
 
 type Setup = { folder: string, name: string, options: string[], image: string, signal: AbortSignal }
-type Loaded = { code: string, hash: string, settings: Record<string, string>, offers: Offers, missing: string[] }
+type Loaded = { code: Program, hash: string, settings: Record<string, string>, offers: Offers, missing: string[] }
 
 // Runs an extension once by itself to learn what it offers. No handler is called, and its container has no app, no variables,
 // no key and no network. A mistake comes back with its line, and a setting that nobody has filled in with the place for it.

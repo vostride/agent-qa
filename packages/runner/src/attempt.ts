@@ -12,6 +12,7 @@ import { matches, needsCommand, noCommands, sequence } from './attempt/sequence.
 import { delivered, met, type Timing } from './attempt/timing.ts'
 import { sensitive } from './inputs.ts'
 import { openBuild, type ActiveBuild } from './rooms/builds.ts'
+import { DockerError } from './rooms/docker.ts'
 import { connectPeople } from './rooms/proxy.ts'
 import type { startRun } from './store.ts'
 import type { Worker } from './worker.ts'
@@ -96,6 +97,10 @@ export async function openAttempt(options: Options) {
   async function problem(error: unknown, action?: Step | Read) {
     if (signal.aborted) return cancelled()
     if (error instanceof ReferenceError) return interrupt('does not fit', error.message)
+    // Docker cuts off the command of an extension when the app exits.
+    if (error instanceof DockerError && action && ('read' in action || 'do' in action && ofExtension(action))) {
+      if (await inspect({ handlerFailed: true })) return
+    }
     // Navigation can throw in a healthy worker when the app exits or stops answering.
     if (error instanceof TalkError && error.code === codes.failed) {
       const place = action && 'path' in action ? action.path : undefined
@@ -118,9 +123,9 @@ export async function openAttempt(options: Options) {
     await run.add({ kind: 'stop', stop: item })
   }
 
-  function beginAction() {
+  function beginAction(number = lastStep()) {
     const { mark, since } = connections.beginAction()
-    app.beginAction(mark, since)
+    app.beginAction(mark, since, number)
   }
 
   async function inspect(evidence: Parameters<typeof diagnose>[2], tab?: Pick<Read, 'as' | 'tab'>) {
@@ -187,7 +192,7 @@ export async function openAttempt(options: Options) {
     if ('stop' in opened) return stop(opened.stop)
     app = resources.use(opened)
     const names = [...Object.keys(recipe.people), 'visitor']
-    connections = resources.use(await connectPeople({ id: app.id, address: app.address, people: names, signal }))
+    connections = resources.use(await connectPeople({ id: app.id, address: app.address, origins: app.origins, people: names, signal }))
     const people = Object.fromEntries(names.map(as => [as, {
       proxy: connections.proxies[as]!, signIn: recipe.people[as], javaScript: setup?.people?.[as]?.javaScript ?? true,
       origins: app.origins.length ? app.origins : undefined,
@@ -256,8 +261,10 @@ export async function openAttempt(options: Options) {
       return { outcome: 'unknown', because: trace.details! }
     }
     // What a tab or a reading makes the app ask for from now on belongs to this step.
-    await app.services?.beginStep(plan.number(lastStep() ?? 0))
+    const number = plan.number(lastStep() ?? 0)
+    await app.services?.beginStep(number)
     await connections.switchTo(next.id)
+    beginAction(number)
     // A tab can keep polling while we deliberately disconnect the app.
     connections.refused.length = 0
     return { outcome: 'done' }
@@ -309,7 +316,8 @@ export async function openAttempt(options: Options) {
     const played = await save(input, number, result, timing)
     if (partner && signal.aborted) return played
     if (ofExtension(action) && result.outcome === 'unknown') {
-      await extensionFailure(app.services?.ended() ?? await app.services?.quiet(true) ?? result.because)
+      // A request or command of the handler can have ended the app.
+      if (!await inspect({ handlerFailed: true })) await extensionFailure(result.because)
     } else if ('as' in action) await inspect({
       as: action.as, partner, method: action.do === 'request' ? action.method : undefined,
       after: result.after, status: result.status, kept: result.kept,
@@ -387,7 +395,7 @@ export async function openAttempt(options: Options) {
         await extensionFailure(issue)
         return [played]
       }
-      if ('as' in first) beginAction()
+      if ('as' in first) beginAction(number)
       if (kind === 'two people') ({ results, timing, unmet } = await together(actions, inputs, release, number))
       else if (kind) {
         const steps = actions.map((step, i) => {
@@ -399,7 +407,7 @@ export async function openAttempt(options: Options) {
         if (results.length > actions.length) throw new WrongReply('The worker returned too many steps.')
         if (results.length === actions.length && reply.results.every(r => r.outcome === 'done')) timing = delivered(reply)
       } else if (!('as' in first)) results = [{ result: await replace(first) }]
-      else if (ofExtension(first)) results = [{ result: await useExtension(app.services, signal, first) }]
+      else if (ofExtension(first)) results = [{ result: await useExtension(app.services, signal, first, { trace, number, add: run.add }) }]
       else results = [{ result: await worker.call(step, { attempt: id, step: first, privateInput: privacy(first, privateInput) }, signal) }]
     } catch (error) {
       return [await lost(input, first, number, error)]
@@ -510,7 +518,7 @@ export async function openAttempt(options: Options) {
       await save(reply)
       if (target) measured.set(target.key, reply)
       if ('read' in reading) {
-        if (reply.state === 'not read') await extensionFailure(reply.reason)
+        if (reply.state === 'not read' && !await inspect({ handlerFailed: true })) await extensionFailure(reply.reason)
         return reply
       }
       // An inconclusive search on a visible page concerns this check alone.

@@ -131,14 +131,14 @@ const host = `
   const ask = async () => {
     const results = []
     for (const method of ['log', 'exec', 'http', 'other']) {
-      send({ method, id: String(++n), params: method === 'exec' ? { command: ['run'] } : {} })
+      send({ method, id: String(++n), params: method === 'exec' ? { call: 'a', command: ['run'] } : { call: 'a' } })
       results.push((await receive()).error?.code ?? method)
     }
     return results
   }
   const loading = await receive()
   const first = await ask()
-  send({ id: loading.id, result: { readings: {}, steps: {}, searches: {}, events: [], tracker: false, settings: {}, keys: {} } })
+  send({ id: loading.id, result: { readings: {}, steps: {}, searches: {}, events: [], endCount: 0, tracker: false, settings: {}, keys: {} } })
   const call = await receive()
   send({ id: call.id, result: [...first, ...await ask()] })`
 
