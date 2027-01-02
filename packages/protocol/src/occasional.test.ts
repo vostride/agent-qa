@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { Case } from './facts.ts'
-import { reproduces } from './occasional.ts'
+import { reproduces, unchanged } from './occasional.ts'
 
 const hash = (letter: string) => letter.repeat(64)
 const previous = { run: '2', answer: 'could not check', failing: hash('a'), failed: 2, tried: 5 } as const
@@ -20,4 +20,19 @@ test.each<[string, boolean, Partial<Case>]>([
     expectation: 'tide', check: 'c1', answer: 'works', restsOn: ['r2'], control: 'on the failing build', previous: { ...previous, inherited: true },
   }
   expect(reproduces({ ...better, ...more } as Case, open)).toBe(proves)
+})
+
+test.each<[string, boolean, Partial<NonNullable<Case['previous']>>]>([
+  ['failed every time', true, { failed: 2, tried: 2 }],
+  ['failed every time but was started another way', false, { failed: 2, tried: 2, recipe: hash('d') }],
+  ['failed only sometimes and was started another way', true, { recipe: hash('d') }],
+  ['is not the one that failed', false, { failing: hash('b') }],
+  ['failed a check that this one corrects', true, { inherited: true }],
+  ['failed a check that a reader found wrong', false, { inherited: true, failed: undefined, tried: undefined }],
+  ['had a crash that was settled since', true, { answer: 'works', failed: undefined, tried: undefined }],
+  ['had a settled crash and a different recipe', true, { answer: 'works', failed: undefined, tried: undefined, recipe: hash('d') }],
+])('a build that %s has not changed: %s', (_what, same, more) => {
+  const recipe = hash('c')
+  const builds = { before: { folder: 'builds/before', hash: hash('0') }, after: { folder: 'builds/after', hash: hash('a'), recipe } } as const
+  expect(unchanged({ builds }, { ...previous, recipe, ...more })).toBe(same)
 })

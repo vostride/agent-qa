@@ -155,7 +155,7 @@ export async function search({ restored, setup, clock, announce }: Options) {
   }
 
   const left = (verdict: ReturnType<typeof decide>) =>
-    remainingWork(verdict, { saved, environment: run.asked.recipe.environment, stated: stated() })
+    remainingWork(verdict, { saved: { ...saved, builds: run.builds }, environment: run.asked.recipe.environment, stated: stated() })
 
   async function discover(part: { brief?: Brief, remaining?: Remaining }) {
     const seconds = Math.floor(Math.min(limits.search - searched, secondsLeft(clock) - limits.lastLook))

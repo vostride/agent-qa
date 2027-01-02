@@ -1,11 +1,11 @@
 import { effectId, type Asked, type Recording } from '@vostride/protocol/cases'
 import { acceptedCrashes, crashCheck, crashTitle, failedStart } from '@vostride/protocol/crashes'
-import { acceptedValues, byHand, explainedFailure, knownFailure, originalCheck, ownFailure } from '@vostride/protocol/facts'
+import { acceptedValues, byHand, explainedFailure, knownFailure, originalCheck, ownFailure, savedBuild } from '@vostride/protocol/facts'
 import type {
   Accessibility, Case, Control, Gap, Progress, Reading, Run, SavedExpectation, Scan, SecondLook, Violation,
 } from '@vostride/protocol/facts'
 import { listFor, readingsFor, witnessedPairs } from '@vostride/protocol/measurements'
-import { occasional, openFailure, reproduces } from '@vostride/protocol/occasional'
+import { occasional, openFailure, reproduces, unchanged } from '@vostride/protocol/occasional'
 import { valueDecision } from '@vostride/protocol/references'
 import { missedTiming } from '@vostride/protocol/timing'
 import { backgroundRequests } from './attempts/trials.ts'
@@ -180,8 +180,7 @@ function confirmedBefore(item: Case, proof?: { crash?: string }) {
 function unresolved(item: Case, details: string, remedy: string): Case {
   // A candidate that hasn't been confirmed is not the last known failing build.
   const { failing, ...rest } = item
-  const hash = item.previous?.failing
-  const saved = hash ? { folder: 'builds/failing/' + hash, hash } : failing?.folder.startsWith('builds/failing/') && failing
+  const saved = savedBuild(item.previous) ?? (failing?.folder.startsWith('builds/failing/') && failing)
   return {
     ...rest, answer: 'could not check', reason: 'not settled', details, remedy,
     ...(saved && { failing: saved }),
@@ -267,7 +266,8 @@ export function decide(facts: Facts): Verdict {
   const excluded = new Set(exclusions.map(x => x.expectation))
   const active = expectations.filter(e => {
     if (!excluded.has(e.id) || e.loss || (e.basis !== 'existing' && e.basis !== 'idea')) return true
-    return assessments.get(e.id)?.some(c => knownFailure(c.previous) || occasional(c.previous) || c.answer === 'broken' || hasCrash(c))
+    return assessments.get(e.id)?.some(c => c.failed || hasCrash(c) || knownFailure(c.previous) || occasional(c.previous) ||
+      unchanged(facts, c.previous))
   })
   const required = new Set(active.filter(e => !optional(e)).map(e => e.id))
   const gaps = facts.gaps.filter(g => !g.expectation || required.has(g.expectation))
@@ -378,7 +378,7 @@ export function decide(facts: Facts): Verdict {
       // A case that never showed what came only sometimes says nothing about it, and neither does another bug.
       // The crash beside a fresh failure has a case of its own, and a correction only goes on with the check that it corrects.
       const prior = item.previous
-      const unproven = occasional(prior) && !prior!.inherited && (open || !prior!.crash) &&
+      const unproven = (unchanged(facts, prior) || occasional(prior) && !prior!.inherited) && (open || !prior!.crash) &&
         !(prior!.unconfirmed && explainedFailure(facts, item))
       const corrected = new Set(corrections.filter(c => item.check && c.id !== item.check && original(c.id) === original(item.check) &&
         (!unproven || reproduces(passed.get(c.id)!, item))).map(c => c.id))

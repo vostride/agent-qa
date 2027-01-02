@@ -56,8 +56,8 @@ test('a run keeps both builds as they were, and the container can read them', as
   const modes = await Promise.all(['pages', 'empty', 'pages/start.html', 'open.sh'].map(async (name) => ((await stat(join(kept, name))).mode & 0o777).toString(8)))
   expect(modes).toEqual(['755', '755', '644', '755'])
   expect(await readFile(join(kept, 'open.sh'), 'utf8')).toBe('echo open\n')
-  // The SHA-256 of [["open.sh","…"],["pages/start.html","…"]], each with the SHA-256 of its content
-  expect(run.builds.before.hash).toBe('397c393f2807c8490be23b5c8f1437beee0556f894553cbcbd051f3bbede39c0')
+  // The SHA-256 of [["open.sh","… executable"],["pages/start.html","…"]], each with the SHA-256 of its content
+  expect(run.builds.before.hash).toBe('9814a27f935c8526dd3e7548b86628219fc82e478612438b71fdc855acf03393')
 })
 
 test('the project itself can be a build, without its history and without earlier runs', async () => {
@@ -414,6 +414,7 @@ test('a repair carries its failing build through a later interruption without op
   const first = await loadRun(initial.folder)
   expect(first.answer).toBe('broken')
   const digest = first.builds.after.hash
+  const recipe = first.builds.after.recipe
   const failing = { folder: 'builds/failing/' + digest, hash: digest }
   let earlier = initial.folder
   for (const message of ['First repair', 'Second repair']) {
@@ -431,11 +432,11 @@ test('a repair carries its failing build through a later interruption without op
     saved.expectations = prior.expectations
     saved.cases.push({
       expectation, check, answer: 'could not check', reason: 'out of time', details: 'The check did not finish.', restsOn: [],
-      previous: { run: prior.id, answer: prior.cases[0]!.answer, failing: digest }, failing,
+      previous: { run: prior.id, answer: prior.cases[0]!.answer, failing: digest, recipe }, failing: { ...failing, recipe },
     })
     await current.finish(saved)
     earlier = current.folder
-    expect((await loadRun(earlier)).cases[0]!.failing).toEqual(failing)
+    expect((await loadRun(earlier)).cases[0]!.failing).toEqual({ ...failing, recipe })
     expect(await readFile(join(earlier, failing.folder, 'server.mjs'), 'utf8')).toBe('first revision')
   }
   await writeFile(join(earlier, failing.folder, 'server.mjs'), 'different')
@@ -484,6 +485,10 @@ test('a changed recipe, an edited reference and a damaged event log are rejected
   await expect(loadRun(run.folder)).rejects.toThrow(/asked\.json/)
   await writeFile(path, input)
   const record = join(run.folder, 'run.json')
+  const edited = structuredClone(complete)
+  edited.builds.after.recipe = 'a'.repeat(64)
+  await writeFile(record, JSON.stringify(edited))
+  await expect(loadRun(run.folder)).rejects.toThrow(/asked\.json/)
   await writeFile(record, JSON.stringify({ ...complete, files: [{ path: 'files/unknown/page.png', hash: 'a'.repeat(64) }] }))
   await expect(loadRun(run.folder)).rejects.toThrow(/run\.json.*files/s)
   await writeFile(record, JSON.stringify(complete))
@@ -493,6 +498,23 @@ test('a changed recipe, an edited reference and a damaged event log are rejected
     await writeFile(journal, damaged)
     await expect(loadRun(run.folder)).rejects.toThrow(/events\.jsonl/)
   }
+})
+
+test.each<[string, boolean, object]>([
+  ['its variables in another order', true, { environment: { SIZE: 'A4', COLOR: 'grey' } }],
+  ['one more person', true, { people: { Kay: '/sign-in' } }],
+  ['a starting value', true, { startData: { note: 'Milk' } }],
+  ['another variable', false, { environment: { COLOR: 'grey', SIZE: 'A5' } }],
+  ['another image', false, { image: 'node:26' }],
+  ['another command', false, { start: ['node', 'server.mjs', 'quiet'] }],
+  ['another line to wait for', false, { ready: 'Open' }],
+])('a recipe with %s starts the app the same way: %s', async (_what, same, change) => {
+  await using made = await builds()
+  const recipe = { ...asked.recipe, environment: { COLOR: 'grey', SIZE: 'A4' } }
+  const [first, second] = await Promise.all([recipe, { ...recipe, ...change }].map(async recipe => {
+    return (await startRun(made.path, JSON.stringify({ ...asked, recipe }), made, never)).builds.after.recipe
+  }))
+  expect(first === second).toBe(same)
 })
 
 test('a repair uses the saved original when pnpm rewrites its install records', async () => {
@@ -519,6 +541,20 @@ test('a repair uses the saved original when pnpm rewrites its install records', 
   expect((await loadRun(repair.folder)).builds.before).toEqual(run.builds.before)
   await writeFile(join(kept, state), '{"lastValidatedTimestamp":3}')
   await expect(loadRun(repair.folder)).rejects.toThrow(/saved build has changed: builds\/before/)
+})
+
+test('a repair that only makes a script executable is a different build', async () => {
+  await using made = await builds()
+  const script = join(made.after, 'start.sh')
+  await writeFile(script, 'node server.mjs\n')
+  const run = await startRun(made.path, input, made, never)
+  await run.finish(result(run))
+  await chmod(script, 0o700)
+  const fix = JSON.stringify({ ...asked, earlier: 'runs/1' })
+  const repair = await startRun(made.path, fix, { ...made, earlier: run.folder }, never)
+  expect(repair.builds.after.hash).not.toBe(run.builds.after.hash)
+  await repair.finish({ ...result(repair), earlier: 'runs/1', fix: asked.message })
+  expect((await loadRun(repair.folder)).builds).toEqual(repair.builds)
 })
 
 test('a different original cannot replace the baseline when a repair starts', async () => {

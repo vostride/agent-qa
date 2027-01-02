@@ -114,14 +114,19 @@ function play(run: Run, recording: Recording, value: unknown, tried = 2): Case {
   }
 }
 
-function confirm(run: Run, recording: Recording, word: 'real' | 'explained' = 'real', value: unknown = false) {
+function confirm(run: Run, recording: Recording, word: 'real' | 'explained' | 'old' = 'real', value: unknown = false) {
   const expectation = recording.expectation
   const check = recording.checks[0]!.id
   run.expectations.find(e => e.id === expectation)!.writtenBy = 'session'
-  const id = observe(run, recording, check, 'look', value)
+  const shown = [observe(run, recording, check, 'look', value)]
+  if (word === 'old') {
+    shown.push(observe(run, recording, check, 'look', value))
+    run.readings.at(-1)!.build = 'before'
+    run.attempts.at(-1)!.build = 'before'
+  }
   run.validations = [{
-    version: 1, expectation, check, build: 'after', old: false, because: 'The lamp ' + (value ? 'is on, but dimmed.' : 'stayed off.'),
-    shown: [id], proof: { readings: [id] }, word,
+    version: 1, expectation, check, build: 'after', old: word === 'old', because: 'The lamp ' + (value ? 'is on, but dimmed.' : 'stayed off.'),
+    shown, proof: { readings: shown }, word: word === 'old' ? 'real' : word,
   }]
 }
 
@@ -480,6 +485,7 @@ test('a stop keeps the intermittent failure, the unmeasured promise and the miss
   await second.finish({ ...result(second), ...partial.saved, stop: 'stopped' })
   await rm(first.folder, { recursive: true })
 
+  await writeFile(join(app.after, 'app.js'), 'fix\n')
   const third = await app.start({ earlier: 'runs/2', message: '' })
   const next = await restore(third, signal)
   const last = { ...result(third), ...next.saved }
@@ -682,27 +688,32 @@ function* inTurn(answers: Answer[]) {
 
 // Plays what each assessment asks for, then saves the run and opens it again for the next repair.
 // A build goes on with its answers when it comes back as a control. Without any the replay fails.
+// In place of answers, the number of an earlier build tests that one again.
 function repairs(
   app: Awaited<ReturnType<typeof panel>>, recordings = [lamp('porch')],
   { basis = 'current', writtenBy = 'hand' }: Partial<Pick<SavedExpectation, 'basis' | 'writtenBy'>> = {},
 ) {
   const builds = new Map<string, Iterator<Answer>>()
   let earlier: Run | undefined
-  return async (answers: Answer[], { old = [true], omitted = [false], omittedBefore = [false], decisions, reader, corrections = [], review = 'whole' }: {
-    old?: Answer[], omitted?: Answer[], omittedBefore?: Answer[], decisions?: Asked['decisions'], reader?: 'real' | 'explained', corrections?: Recording[],
-    review?: 'whole' | 'less' | 'missing',
+  return async (answers: Answer[] | number, {
+    old = [true], omitted = [false], omittedBefore = [false], environment = {}, decisions, reader, corrections = [], review = 'whole',
+  }: {
+    old?: Answer[], omitted?: Answer[], omittedBefore?: Answer[], environment?: Record<string, string>, decisions?: Asked['decisions'],
+    reader?: 'real' | 'explained' | 'old', corrections?: Recording[], review?: 'whole' | 'less' | 'missing',
   } = {}) => {
-    await writeFile(join(app.after, 'app.js'), 'build ' + builds.size + '\n')
-    const store = await app.start(earlier && { earlier: 'runs/' + earlier.id, decisions })
+    const given = typeof answers === 'number' ? undefined : answers
+    await writeFile(join(app.after, 'app.js'), 'build ' + (given ? builds.size : answers) + '\n')
+    const recipe: Asked['recipe'] = { image: 'node:24', start: ['node', 'app.js'], environment, ready: 'On', people: {}, startData: {} }
+    const store = await app.start({ recipe, ...(earlier && { earlier: 'runs/' + earlier.id, decisions }) })
     const restored = await restore(store, signal)
     // The history of a correction looks up in the saved run what a second reader has said.
     const run: Run = Object.assign(restored.saved, { ...result(store), ...restored.saved })
     const original = inTurn(old)
     // Without the deciding step the lamp stays off.
     const skipping = { before: inTurn(omittedBefore), after: inTurn(omitted) }
-    builds.set(store.builds.after.hash, inTurn(answers))
+    if (given) builds.set(store.builds.after.hash, inTurn(given))
     async function replay(input: Parameters<typeof assess>[0]) {
-      if (!answers.length) throw new Error('The browser closed.')
+      if (given?.length === 0) throw new Error('The browser closed.')
       const { recording } = input
       const { expectation } = recording
       const check = recording.checks[0]!.id
@@ -766,7 +777,12 @@ function repairs(
         run.cases.push(...results)
       }
     }
-    if (reader) confirm(run, recordings.at(-1)!, reader, answers.find(a => a !== 'stuck'))
+    if (reader) {
+      const recording = recordings.at(-1)!
+      const cited = run.cases.find(c => c.check === recording.checks[0]!.id)?.restsOn[0]
+      const shown = run.readings.find(r => r.id === cited)
+      confirm(run, recording, reader, shown?.state === 'read' ? JSON.parse(shown.value) : undefined)
+    }
     if (corrections.length) {
       const entry = { ...run.expectations[0]!, as: 'visitor', surface: 'api' as const }
       const job: Job = { mode: 'discover', people: ['visitor'], seconds: 120, ...await restored.registry.initial() }
@@ -787,7 +803,7 @@ function repairs(
       const issued = new Set(run.cases.flatMap(c => c.check ?? openFailure(c) ?? []))
       for (const recording of corrections) {
         const sent = submitCase(options, visits(options), entry, issued, { recording }, signal)
-        if (answers.length) await sent
+        if (!given || given.length) await sent
         else await expect(sent).rejects.toThrow('The browser closed.')
       }
     }
@@ -996,7 +1012,7 @@ test.each<[string, Answer[], Run['answer']]>([
   correction.checks[1]!.replaces = 'porch'
   const second = await check(answers, { corrections: [correction] })
   const failing = first.builds.after.hash
-  const prior = { answer: 'could not check', failed: 1, tried: 5, actual: false, unconfirmed: true, failing }
+  const prior = { answer: 'could not check', failed: 1, tried: 5, actual: false, unconfirmed: true, failing, recipe: first.builds.after.recipe }
   expect(second.answer).toBe(verdict)
   const other = second.cases.find(c => c.check === 'c1')
   expect(other?.answer).toBe(verdict)
@@ -1146,13 +1162,13 @@ const right = correction('porch')
 right.steps = [{ as: 'visitor', do: 'request', method: 'GET', path: '/lights/porch', result: 'status' }]
 const dimmed: Answer[] = ['dimmed', true, 'dimmed', true, true]
 
-test('an old dimming bug cannot settle a confirmed failure that switched the lamp off', async () => {
+test.each(['real', 'old'] as const)('an old dimming bug cannot settle a confirmed wrong value when the reader says %s', async reader => {
   await using app = await panel()
   const check = repairs(app, undefined, { basis: 'existing', writtenBy: 'session' })
   const original = await check([...twice, ...controls(true), ...controls(true), ...controls(false)], { old: dimmed, reader: 'real' })
   expect(original.answer).toBe('broken')
   const hash = original.builds.after.hash
-  expect(await check(dimmed, { old: dimmed, reader: 'real' })).toMatchObject({
+  expect(await check(dimmed, { old: reader === 'real' ? dimmed : [true], reader })).toMatchObject({
     answer: 'could not check', oldBugs: [{ check: 'porch' }], cases: [{ check: 'porch', failing: { hash } }],
   })
   expect(await check([true], { old: dimmed })).toMatchObject({
@@ -1161,6 +1177,28 @@ test('an old dimming bug cannot settle a confirmed failure that switched the lam
   const fixed = await check([true], { old: dimmed, corrections: [afterRooms('porch')] })
   expect(fixed.answer).toBe('works')
   expect(fixed.attempts.filter(t => t.check === 'c1' && t.failing === hash)).toHaveLength(5)
+})
+
+test('a wrong value that comes back after its repair stays broken when the original shows it too', async () => {
+  await using app = await panel()
+  const check = repairs(app, undefined, { basis: 'existing', writtenBy: 'hand' })
+  expect((await check([false])).answer).toBe('broken')
+  expect((await check([true])).answer).toBe('works')
+  expect((await check([false, true, true, true, true])).answer).toBe('could not check')
+  expect((await check([false], { old: [false] })).answer).toBe('broken')
+})
+
+test.each<[string, Answer[], Answer[], boolean]>([
+  ['sometimes, after a failure on every try', [false], dimmed, false],
+  ['every time, after a failure on every try', [false], ['dimmed'], false],
+  ['sometimes, after the repair was proved', [...twice, ...controls(false)], dimmed, true],
+])('an old bug that shows %s leaves a changed build clear', async (_when, first, old, repaired) => {
+  await using app = await panel()
+  const check = repairs(app, undefined, { basis: 'existing', writtenBy: 'session' })
+  expect((await check(first, { reader: 'real' })).answer).toBe('broken')
+  if (repaired) expect((await check([true])).answer).toBe('works')
+  expect(await check(old, { old, reader: 'real' })).toMatchObject({ answer: 'works', oldBugs: [{ check: 'porch' }] })
+  expect((await check([true], { old })).answer).toBe('works')
 })
 
 // Nobody has to show such a failure again, but what another reader had confirmed stays open.
@@ -1208,7 +1246,7 @@ test('a repair keeps the wrong reading and a separate crash on the same recordin
   const mixed: Answer[] = [false, 503, 503, false, true]
   const first = await check(mixed)
   const second = await check(mixed)
-  const prior = { run: first.id, answer: 'broken', failing: first.builds.after.hash, failed: 2 }
+  const prior = { run: first.id, answer: 'broken', failing: first.builds.after.hash, recipe: first.builds.after.recipe, failed: 2 }
   expect(second.answer).toBe('broken')
   expect(second.cases).toHaveLength(2)
   expect(second.cases.find(c => c.check === 'porch')?.previous).toEqual({ ...prior, tried: 3, actual: false })
@@ -1469,6 +1507,25 @@ test('alternating errors need five completed controls before a repair passes', a
   expect(complete.attempts.filter(t => t.control)).toHaveLength(5)
 })
 
+test('on the same build only a finished control counts for its error, and not the case that passes', async () => {
+  await using app = await panel()
+  const check = repairs(app, [turnedOn()])
+  await check([true], { omitted: [503] })
+  expect((await check(0, { omitted: ['stuck'] })).answer).toBe('could not check')
+  expect(await check([true])).toMatchObject({ answer: 'works', cases: [{ previous: { failed: 2, tried: 2 } }] })
+  // Once it is settled, the old build plays only the case itself.
+  expect((await check(0)).answer).toBe('could not check')
+  expect((await check(1)).answer).toBe('works')
+})
+
+test('errors that took turns in the control count the same passes of their build', async () => {
+  await using app = await panel()
+  const check = repairs(app, [turnedOn()])
+  await check([true], { omitted: [503, 502] })
+  await check(0)
+  expect((await check([true])).cases.map(c => c.previous)).toMatchObject([{ seen: 2, tried: 10 }, { seen: 3, tried: 10 }])
+})
+
 test.each([
   [503, outage, gateway], [502, gateway, outage],
 ] as const)('an accepted %i that still stops some controls does not hold up the repair of the other error', async (status, accepted, other) => {
@@ -1599,6 +1656,19 @@ test('five good replays settle errors that took turns on every attempt', async (
     expect(await check([true])).toMatchObject({ answer: 'works', cases: [{ check: 'porch', answer: 'works', tried }] })
   }
 })
+
+test.each([[], [outage], [gateway]].map(decisions => ({ decisions })))(
+  'five passes on the same build leave each unaccepted error open after $decisions', async ({ decisions }) => {
+    await using app = await panel()
+    const check = repairs(app)
+    const first = await check([503, 502, 503, 502, 503, ...controls(true)])
+    const again = await check(0, { decisions })
+    expect(again.answer).toBe('could not check')
+    expect(again.cases.map(c => c.previous?.crashTitle)).toEqual(
+      [gateway, outage].filter(error => !decisions.includes(error)).map(error => error.title),
+    )
+    expect(bugs(again, ticketsFor(first)).fixed).toEqual([])
+  })
 
 test('a good first replay does not hide the error that half a fix has left', async () => {
   await using app = await panel()
@@ -1786,6 +1856,203 @@ test.each<[string, Answer[], Answer]>([
   }
 })
 
+test.each<[string, Answer, string]>([['wrong value', false, 'it failed'], ['crash', 503, '“/lamps/porch answered with status 503”']])(
+  'a %s stays open if the same build passes once, and its fix then needs five controls', async (_kind, wrong, failure) => {
+    await using app = await panel()
+    const check = repairs(app)
+    const first = await check([wrong, wrong, true, ...controls(wrong)])
+    expect(first.answer).toBe('broken')
+    const again = await check(0)
+    expect(again).toMatchObject({ answer: 'could not check', cases: [{
+      failed: 0, tried: 1, failing: { hash: first.builds.after.hash }, previous: { answer: 'broken', failed: 2, tried: 2 },
+    }] })
+    // It cannot be its own control.
+    expect(again.attempts.map(t => t.build)).toEqual(['after', 'before'])
+    expect(render(again)).toContain(`The build has not changed since ${failure}, so this can happen again.`)
+    const fixed = await check([true])
+    expect(fixed).toMatchObject({ answer: 'works', cases: [{ control: 'on the failing build', previous: { failed: 2, tried: 3 } }] })
+    const tickets = bugs(first).found.map(({ identity }) => ({ id: 'porch', identity, open: true }))
+    expect([again, fixed].map(run => bugs(run, tickets).fixed)).toEqual([[], ['porch']])
+  })
+
+test('a pass counts for the fix even if the same build fails again after it', async () => {
+  await using app = await panel()
+  const check = repairs(app)
+  await check([false, false, true, ...twice.with(1, false), true])
+  expect((await check(0)).answer).toBe('could not check')
+  expect((await check(0)).cases).toMatchObject([{ answer: 'broken', failed: 2, tried: 2 }])
+  expect(await check([true])).toMatchObject({ answer: 'could not check', cases: [
+    { details: 'The check also passed on the build that had the bug.', previous: { failed: 2, tried: 3 } },
+  ] })
+})
+
+test.each<[string, boolean, Answer[]]>([
+  ['a wrong value', false, [false, false, true, ...controls(false)]],
+  // Only the failing build can show what this case is worth, and it passes now and then.
+  ['an occasional crash', true, [...crashes, ...controls(503), true, true]],
+])('the build that had %s is no fix after the real one either, which still works', async (_kind, deciding, answers) => {
+  await using app = await panel()
+  const recording = lamp('porch')
+  if (deciding) recording.steps.unshift({ as: 'visitor', do: 'request', method: 'GET', path: '/rooms', result: 'rooms', deciding })
+  const check = repairs(app, [recording])
+  const runs = [await check(answers), await check([true]), await check(0), await check(1)]
+  expect(runs.map(r => r.answer)).toEqual(['broken', 'works', 'could not check', 'works'])
+})
+
+test.each<[string, Answer[], Run['answer']]>([
+  ['every time', [false, false, true, true], 'works'], ['only sometimes', [...twice, true, true], 'could not check'],
+])('another variable can fix a build that failed %s: %s', async (_often, answers, answer) => {
+  await using app = await panel()
+  const check = repairs(app)
+  await check(answers)
+  const environment = { LAMPS: 'on' }
+  expect((await check(0, { environment })).answer).toBe(answer)
+  expect((await check(0)).answer).toBe('could not check')
+})
+
+test('another variable cannot fix the old files after a repair proved an occasional crash gone', async () => {
+  await using app = await panel()
+  const check = repairs(app)
+  expect((await check([...crashes, ...controls(503), true])).answer).toBe('broken')
+  expect((await check([true])).answer).toBe('works')
+  expect((await check(0, { environment: { LAMPS: 'steady' } })).answer).toBe('could not check')
+  expect((await check(1)).answer).toBe('works')
+})
+
+test('a failure goes on with the recipe that showed it last', async () => {
+  await using app = await panel()
+  const check = repairs(app)
+  await check([false, false, true])
+  const environment = { LAMPS: 'on' }
+  await check([false, false, true], { environment })
+  expect((await check(1, { environment })).answer).toBe('could not check')
+})
+
+test('checks that failed on the same files keep their own recipes', async () => {
+  await using app = await panel()
+  const check = repairs(app, [twoChecks()])
+  const porch = [false, true]
+  const glow = [true, false]
+  const first = await check([porch, porch, glow, glow, true])
+  const environment = { LAMPS: 'steady' }
+  const second = await check(0, { environment })
+  expect(first.builds.after.hash).toBe(second.builds.after.hash)
+  expect((await check(0, { environment })).cases).toMatchObject([
+    { check: 'glow', answer: 'could not check', failing: { recipe: second.builds.after.recipe } },
+    { check: 'porch', answer: 'works', failing: { recipe: first.builds.after.recipe } },
+  ])
+})
+
+test('changing a recorded recipe cannot turn the failing build into a fix', async () => {
+  await using app = await panel()
+  const check = repairs(app)
+  const first = await check([false, false, true])
+  const second = await check([])
+  first.cases[0]!.failing!.recipe = 'a'.repeat(64)
+  second.cases[0]!.previous!.recipe = 'a'.repeat(64)
+  for (const run of [first, second]) {
+    const folder = join(app.path, 'runs', run.id)
+    await writeFile(join(folder, 'run.json'), JSON.stringify(run))
+    await expect(loadRun(folder)).rejects.toThrow(/run\.json.*failing/s)
+  }
+})
+
+test('installing the packages of the same build again is no fix', async () => {
+  await using app = await panel()
+  const record = 'node_modules/.modules.yaml'
+  await mkdir(join(app.after, 'node_modules'))
+  await writeFile(join(app.after, record), 'prunedAt: first')
+  const check = repairs(app)
+  const { builds } = await check([false, false, true])
+  await writeFile(join(app.after, record), 'prunedAt: second')
+  const again = await check(0)
+  expect(again).toMatchObject({ answer: 'could not check', builds })
+  expect(await readFile(join(app.path, 'runs', again.id, builds.after.folder, record), 'utf8')).toBe('prunedAt: first')
+})
+
+test.each([[undefined, 'could not check'], ['explained', 'works']] as const)(
+  'a failure that nobody confirmed stays open on the same build unless a reader explains it: %s', async (reader, answer) => {
+    await using app = await panel()
+    const check = repairs(app, undefined, { writtenBy: 'session' })
+    expect((await check([false, false, true], { reader })).answer).toBe('could not check')
+    expect((await check(0)).answer).toBe(answer)
+  })
+
+test.each<[string, Answer[], boolean, Run['answer']]>([
+  ['a new one stays open if its build passes', ['dimmed', 'dimmed', true], false, 'could not check'],
+  ['a new one is gone once a reader explains it', ['dimmed', 'dimmed', 'dimmed', 'dimmed', true], true, 'works'],
+  ['the same one, even seen only once, stays open whatever a reader explains', [false, ...controls(true), true], true, 'could not check'],
+])('after a repaired failure %s', async (_name, answers, explained, answer) => {
+  await using app = await panel()
+  const check = repairs(app, undefined, { basis: 'existing', writtenBy: 'session' })
+  await check([false, false, true], { reader: 'real' })
+  expect((await check([true])).answer).toBe('works')
+  expect((await check(answers)).answer).toBe('could not check')
+  expect((await check(2, explained ? { reader: 'explained', corrections: [right] } : {})).answer).toBe(answer)
+})
+
+test('the fix works once a reader has explained what the same build showed before and after a pass', async () => {
+  await using app = await panel()
+  const check = repairs(app, undefined, { writtenBy: 'session' })
+  await check([false, false, true, false, false])
+  expect((await check(0)).answer).toBe('could not check')
+  await check(0, { reader: 'explained' })
+  expect((await check([true])).answer).toBe('works')
+})
+
+test('a reader who explains something else on the same build takes nothing back that another one confirmed', async () => {
+  await using app = await panel()
+  const check = repairs(app, undefined, { basis: 'existing', writtenBy: 'session' })
+  expect((await check([false, false, 'dimmed', 'dimmed', true], { reader: 'real' })).answer).toBe('broken')
+  const again = await check(0, { reader: 'explained', corrections: [right] })
+  expect(again).toMatchObject({ answer: 'could not check', cases: [{ check: 'c1', answer: 'works' }, { check: 'porch' }] })
+})
+
+test('an old bug that the same build shows next takes nothing back that a reader confirmed', async () => {
+  await using app = await panel()
+  const check = repairs(app, undefined, { basis: 'existing', writtenBy: 'session' })
+  await check([false, false, 'dimmed', 'dimmed', true], { reader: 'real' })
+  expect(await check(0, { old: ['dimmed'], reader: 'real' })).toMatchObject({
+    answer: 'could not check', oldBugs: [{ check: 'porch' }], cases: [{ check: 'porch', previous: { actual: false } }],
+  })
+  expect((await check(0)).answer).toBe('could not check')
+})
+
+test('a crash stays open beside the wrong value that the same build shows next', async () => {
+  await using app = await panel()
+  const check = repairs(app)
+  await check([503, 503, false, false, true])
+  const crash = { answer: 'could not check', failed: 0, previous: { crash: true, failed: 2 } }
+  expect((await check(0)).cases).toMatchObject([{ ...crash, tried: 2 }, { answer: 'broken', check: 'porch', failed: 2 }])
+  const again = await check(0)
+  expect(again.cases).toMatchObject([{ ...crash, tried: 1, previous: { tried: 4 } }, { answer: 'could not check', previous: { failed: 2 } }])
+  expect(render(again)).toContain('2 of 4 times before this fix. The build has not changed since it failed')
+})
+
+test('a crash stays open if the same build answers but its check cannot be read', async () => {
+  await using app = await panel()
+  const check = repairs(app, [twoChecks()])
+  await check([false, false, true])
+  const { id } = await check([503, 503])
+  const again = await restore(await app.start({ earlier: 'runs/' + id, message: '' }), signal)
+  await replaySaved(again, async () => [
+    { expectation: 'porch', check: 'porch', answer: 'could not check', restsOn: [], details: 'The page kept loading.', reason: 'not settled' },
+    { expectation: 'porch', check: 'glow', answer: 'works', restsOn: [], failed: 0, tried: 1 },
+  ])
+  expect(again.saved.cases).toMatchObject([
+    { check: 'porch' }, { check: 'glow' }, { answer: 'could not check', previous: { crash: true, failed: 2, tried: 2 } },
+  ])
+})
+
+test('a check that held beside the failure still holds when the same build passes', async () => {
+  await using app = await panel()
+  const check = repairs(app, [twoChecks()])
+  await check([false, false, true])
+  const again = await check(0)
+  expect(again.cases).toMatchObject([{ check: 'glow', answer: 'works' }, { check: 'porch', answer: 'could not check' }])
+  expect(again.gaps).toHaveLength(1)
+})
+
 test('a wrong value and a crash both survive a repair that ended early', async () => {
   await using app = await panel()
   const check = repairs(app)
@@ -1801,7 +2068,9 @@ test('a wrong value and a crash both survive a repair that ended early', async (
   ] })
 })
 
-test.each(['wrong value', 'crash'])('a %s that came only sometimes stays open after a repair that showed only the other', async kind => {
+test.each([
+  ['wrong value', 'The replay returned no result for this check.'], ['crash', 'One good replay does not show that this is gone.'],
+])('a %s that came only sometimes stays open after a repair that showed only the other', async (kind, missing) => {
   await using app = await panel()
   const check = repairs(app)
   const wrong = kind === 'crash' ? 503 : false
@@ -1810,6 +2079,7 @@ test.each(['wrong value', 'crash'])('a %s that came only sometimes stays open af
   const open = { answer: 'could not check', previous: { failed: 2, tried: 5, failing: first.builds.after.hash } }
   const second = await check([kind === 'crash' ? false : 503])
   expect(second.answer).toBe('broken')
+  expect(render(second)).toContain(missing)
   expect(second.cases).toHaveLength(2)
   expect(second.cases).toContainEqual(expect.objectContaining({ ...open, previous: expect.objectContaining(open.previous) }))
   const third = await check([true])

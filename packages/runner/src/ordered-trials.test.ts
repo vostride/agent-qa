@@ -667,6 +667,17 @@ test('the same failing build can need a separate control in each order', () => {
   }
 })
 
+test.each([failures, reverse].map(change => ({ change })))('five passes on the build that failed before are no fix: $change', async ({ change }) => {
+  const start = example()
+  start.both(change)
+  const { run, subject } = example(coupon, start.verdict())
+  run.builds = start.run.builds
+  const { signal } = new AbortController()
+  const cases = await replay(setup(run), run, { ...subject, signal }, async options => sample(coupon, options, 'pass', 'p' + run.attempts.length))
+  expect(cases).toMatchObject([{ answer: 'could not check', reason: 'not settled', tried: 5, failed: 0 }])
+  expect(run.attempts.some(t => t.control)).toBe(false)
+})
+
 test('a failure on every try still takes the ordinary control', () => {
   const start = example()
   start.both(failures)

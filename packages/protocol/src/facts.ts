@@ -26,7 +26,11 @@ const file = z.string().refine(path => {
 export const Artifact = z.strictObject({ path: file, hash })
 export type Artifact = z.infer<typeof Artifact>
 
-export const Snapshot = z.strictObject({ folder: z.string(), hash }).refine(
+export const Snapshot = z.strictObject({
+  folder: z.string(), hash,
+  // How the app was started from it
+  recipe: hash.optional(),
+}).refine(
   s => s.folder === 'builds/before' || s.folder === 'builds/after' || s.folder === 'builds/failing/' + s.hash,
   { path: ['folder'], error: 'Use the folder of this build' },
 )
@@ -209,6 +213,8 @@ const previous = z.strictObject({
   inherited: z.literal(true).optional(),
   // The versions that the failure was seen with. Another one can be blind to it.
   extensions: z.record(Name, hash).optional(),
+  // How the failing build was started.
+  recipe: hash.optional(),
 })
 const result = {
   expectation: Id, check: Id.optional(), restsOn: ids, before: ids.optional(), control: Control.optional(),
@@ -331,8 +337,12 @@ export function explainedFailure({ validations }: Pick<Run, 'validations'>, { ex
 
 type Judged = Pick<Run, 'builds' | 'readings' | 'attempts' | 'recordings' | 'accepted' | 'expectations' | 'validations'>
 
-// A failure among passes is not a verdict until somebody confirms it. A repair still needs
-// the build that showed it to test whether the recording is reliable.
+// Two checks can have failed on the same files under different recipes. Only the files share a folder.
+export function savedBuild(previous: Case['previous']) {
+  if (previous?.failing) return { folder: 'builds/failing/' + previous.failing, hash: previous.failing, recipe: previous.recipe }
+}
+
+// Keep even an unconfirmed failure with its build. Otherwise that build could pass as its own repair.
 export function failingBuild(run: Judged, item: Case) {
   if (item.answer !== 'could not check' || !item.failed) return item.failing
   if (crashed(run, item)) {
@@ -344,7 +354,8 @@ export function failingBuild(run: Judged, item: Case) {
     // No repair has to show this again, and nothing else that only this check has claimed.
     return knownFailure(item.previous) ? item.failing : undefined
   }
-  return item.failed < item.tried! ? run.builds.after : item.failing
+  // An occasional failure needs its own build for controls. Otherwise keep the earlier failure while it is open.
+  return item.failed < item.tried! || !item.failing || item.previous?.answer === 'works' ? run.builds.after : item.failing
 }
 
 // Carry the evidence forward with its build until a fresh failure replaces it.
@@ -467,7 +478,7 @@ export function parseRun(text: string, earlier?: Run): Run {
         (previous.control && previous.control !== (source.control ?? source.previous?.control))) {
         ctx.addIssue({ code: 'custom', path: ['cases', i, 'previous'], message: 'Expected the same check from the preceding run' })
       } else if ((item.answer !== 'broken' && item.failing?.hash !== hash) ||
-        (previous.failing && previous.failing !== hash)) {
+        (previous.failing && (previous.failing !== hash || previous.recipe !== build?.recipe))) {
         ctx.addIssue({ code: 'custom', path: ['cases', i, 'failing'], message: 'This case failed on a different build' })
       } else if (previous.failed || previous.order) {
         const retained = retainedFailure(earlier, source, build)

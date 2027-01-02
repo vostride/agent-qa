@@ -6,6 +6,7 @@ import {
 } from '@vostride/protocol/facts'
 import { parseValue } from '@vostride/protocol/json'
 import { readingsFor } from '@vostride/protocol/measurements'
+import { unchanged } from '@vostride/protocol/occasional'
 import { pageText } from '../sources.ts'
 
 type Previous = NonNullable<Case['previous']>
@@ -60,39 +61,50 @@ export function citedPages(earlier: Run, entries: Expectation[]) {
   return pages
 }
 
+const passes = ({ failed = 0, tried = 0 }: Pick<Previous, 'failed' | 'tried'>) => tried - failed
+
+// Playing the case itself never showed an error that came only in its control, so it says nothing about that one.
+export function controlsOf({ attempts }: Pick<Run, 'attempts'>, { checks }: Recording, { crashedIn }: Previous) {
+  return attempts.filter(t => t.build === 'after' && t.control === crashedIn && checks.some(c => c.id === t.check))
+}
+export const finished = (controls: Run['attempts']) => controls.filter(t => t.eligible !== false).length
+
 // A visit supporting the earlier reader stays with that reader. Adding its readings
 // to the new run's trials could confirm a different failure or count towards coverage.
 function history(run: Run, readings: Map<string, Reading>, item: Case, check: string): Previous {
   const { answer, previous } = item
   const build = failingBuild(run, item)
+  const same = unchanged(run, previous)
+  const recording = run.recordings.find(r => r.checks.some(c => c.id === effectId(check)))!
   const prior: Previous = {
-    run: run.id, answer, failing: build?.hash,
+    run: run.id, answer, failing: build?.hash, recipe: build?.recipe,
     // Whatever has failed since, even once, has to show again what its check is worth.
     control: answer === 'works' ? item.control ?? previous?.control : undefined,
   }
   // Keep the successful control. A later wrong value must not reopen the crash it already settled.
   if (previous?.crash && prior.control === 'on the failing build') return prior
   const retained = retainedFailure(run, item, build)
-  if (retained) return { ...retained, ...prior }
+  // One build that fails and passes has an occasional failure, in whichever run it did so. What is settled stays settled.
+  if (retained) {
+    const passed = retained.crashedIn && !item.failed ? finished(controlsOf(run, recording, retained)) : passes(item)
+    return { ...retained, ...prior, ...(same && (retained.failed ? { tried: retained.tried! + passed } : { control: retained.control })) }
+  }
   // Without its build a failure between passing tries could never be shown again.
   if (!item.failed || (!build && item.failed < item.tried!)) return prior
   prior.failed = item.failed
-  prior.tried = item.tried
+  prior.tried = item.tried! + (same && build ? passes(previous!) : 0)
   prior.seen = item.seen
   const cited = citedFailure(run, item)
   if (cited?.order) prior.order = cited.order
   const reading = cited && readings.get(cited.id)
   let repeated = false
   if (cited && reading?.state === 'read') {
-    const recording = run.recordings.find(r => r.checks.some(c => c.id === check))!
     const rule = recording.checks.find(c => c.id === check)!
     const values = readingsFor(recording, rule, cited.trace, readings)
-    if (previous?.confirmation) {
-      // Only the failures cited for this check can show that a time or receipt code varies.
-      const failed = new Set(item.restsOn.slice(0, item.failed))
-      const replays = run.attempts.filter(t => (t.purpose === 'first' || t.purpose === 'again') && t.readings.some(id => failed.has(id)))
-      repeated = matchesPrevious(rule, previous, values, replays.map(t => readingsFor(recording, rule, t, readings)))
-    }
+    // Only the failures cited for this check can show that a time or receipt code varies.
+    const failed = new Set(item.restsOn.slice(0, item.failed))
+    const replays = run.attempts.filter(t => (t.purpose === 'first' || t.purpose === 'again') && t.readings.some(id => failed.has(id)))
+    repeated = matchesPrevious(rule, previous, values, replays.map(t => readingsFor(recording, rule, t, readings)))
     if (rule.or) {
       const other = values.get(rule.or)
       if (other?.state === 'read') prior.actual = [parseValue(reading.value), parseValue(other.value)]
@@ -106,7 +118,8 @@ function history(run: Run, readings: Map<string, Reading>, item: Case, check: st
   }
   if (answer !== 'broken') {
     // A partial fix that fails differently does not settle the earlier bug, but nobody has confirmed the new result.
-    if (previous && previous.crash === prior.crash && knownFailure(previous)) {
+    // After a complete one only the same value is that bug again.
+    if (previous && previous.crash === prior.crash && knownFailure(previous) && (repeated || previous.answer !== 'works')) {
       return { ...prior, established: true, confirmation: repeated ? previous.confirmation : undefined }
     }
     return { ...prior, unconfirmed: true }

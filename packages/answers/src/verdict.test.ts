@@ -952,11 +952,17 @@ test('an unreachable original condition is set aside by ID, never by the wording
   expect(decide(f).answer).toBe('could not check')
 })
 
-test('a later exclusion cannot remove a reproduced bug', () => {
+test('an exclusion cannot remove a failure, even if it was seen only once', () => {
   const f = checked('broken', { basis: 'existing' })
   const exclusion = { expectation: 'label', says: label, sources: [source], reason: 'No printer available.' }
   f.exclusions = [exclusion]
   expect(decide(f).answer).toBe('broken')
+  const details = 'The failure happened only once.'
+  f.cases[0] = {
+    ...subject, answer: 'could not check', reason: 'not settled', details, restsOn: ['read-date1'], failed: 1, tried: 5,
+    next: [{ ask: 'another recording' }],
+  }
+  expect(decide(f)).toMatchObject({ answer: 'could not check', gaps: [{ expectation: 'label', details }] })
 })
 
 test('an exclusion cannot withdraw what an earlier run has seen, even if it came only now and then', () => {
@@ -967,7 +973,13 @@ test('an exclusion cannot withdraw what an earlier run has seen, even if it came
     ...subject, answer: 'could not check', reason: 'never failed', details: 'The label had its date on the failing build too.',
     restsOn: ['read-date1'], failed: 0, tried: 1, next: [{ ask: 'another recording' }], previous: unconfirmed,
   }
-  expect(decide(f)).toMatchObject({ answer: 'could not check', gaps: [{ expectation: 'label', reason: 'never failed' }] })
+  const open = { answer: 'could not check', gaps: [{ expectation: 'label', reason: 'never failed' }] }
+  expect(decide(f)).toMatchObject(open)
+  const everyTime = { ...unconfirmed, failed: 2, tried: 2 }
+  f.cases[0] = { ...f.cases[0]!, previous: everyTime }
+  expect(decide(f).gaps).toMatchObject([{ reason: 'no promises' }])
+  f.cases[0] = { ...f.cases[0]!, previous: { ...everyTime, failing: builds.after.hash } }
+  expect(decide(f)).toMatchObject(open)
 })
 
 test.each([['hand', 'could not check'], ['session', 'works']] as const)('a better case in place of one by %s that cannot be played', (writtenBy, answer) => {

@@ -2,8 +2,9 @@ import { hash } from 'node:crypto'
 import { compare, compareCheck } from '@vostride/answers/compare'
 import { crashId, effectId, readingKeys, type Recording } from '@vostride/protocol/cases'
 import { crashCheck, crashed, crashTitle, matchesCrash, titleOf } from '@vostride/protocol/crashes'
-import { originalCheck, type Case, type Command, type Run, type Scan, type Violation } from '@vostride/protocol/facts'
+import { originalCheck, type Case, type Command, type Run, type Scan, type Snapshot, type Violation } from '@vostride/protocol/facts'
 import { originalsFor } from '@vostride/protocol/measurements'
+import { unchanged } from '@vostride/protocol/occasional'
 import { scans } from '@vostride/protocol/scans'
 import { bothOrders, controlCount, groupKind, missedTiming, needsOrder, needsTiming, releaseOrder, simultaneous, when } from '@vostride/protocol/timing'
 import { publicRecording } from '../inputs.ts'
@@ -138,7 +139,7 @@ function behavior(run: Run, { details, proofs }: Report) {
     if (promise.sources.length) result.push(['Promised', promise.sources.map(s => s.words)])
     return result
   }
-  function findings(items: Broken[], failing: string) {
+  function findings(items: Broken[], { hash: failing, recipe }: Snapshot) {
     const groups = Map.groupBy(items, item => {
       const proof = proofs.get(item.restsOn[0]!)!
       return JSON.stringify([crashed(run, item), !!proof.command, item.title, timing(checks.get(checkOf(item)!)!.recording)])
@@ -150,7 +151,7 @@ function behavior(run: Run, { details, proofs }: Report) {
         const proof = proofs.get(item.restsOn[0]!)!
         const { failed, tried, seen } = item
         const bad: Subject['bad'] = {
-          run: run.id, answer: 'broken', failing, failed, tried, seen, order: releaseOrder(proof.trace), crashTitle: error,
+          run: run.id, answer: 'broken', failing, recipe, failed, tried, seen, order: releaseOrder(proof.trace), crashTitle: error,
         }
         return { ...subject(checkOf(item)!, proof), good: item.old ? undefined : before, bad }
       })
@@ -201,7 +202,7 @@ function behavior(run: Run, { details, proofs }: Report) {
     })
     if (index < 0) return { text: 'No case showed that this failure was fixed.' }
     const { previous } = run.cases[index]!
-    const text = old.bad.failing === after ? 'The build has not changed since it failed.' :
+    const text = unchanged(run, old.bad) ? 'The build has not changed since it failed.' :
       previous?.failing && previous.failing !== old.bad.failing ? 'This case refers to a different failing build.' :
         'This case did not prove that the earlier failure was fixed.'
     return { case: index, text }
@@ -254,7 +255,7 @@ function behavior(run: Run, { details, proofs }: Report) {
 
     function proves(old: Subject) {
       const { failing, crashTitle: error } = old.bad
-      if (failing === after || old.timing !== timingOfCase) return 0
+      if (unchanged(run, old.bad) || old.timing !== timingOfCase) return 0
       if (old.command && !trials.every(({ trace }) => trace.commands?.some(c =>
         commandKey(c) === old.command && c.exitCode === 0 && !c.timedOut && !c.leftovers))) return 0
 
@@ -262,7 +263,7 @@ function behavior(run: Run, { details, proofs }: Report) {
       const correction = reviewed && corrects(check.id, old)
       const count = controlCount(steps, { ...old.bad, inherited: !exact || undefined })
       if (linked) {
-        if (previous.failing === after || previous.check && previous.crashTitle !== error) return 0
+        if (unchanged(run, previous) || previous.check && previous.crashTitle !== error) return 0
         if (previous.run === old.bad.run && previous.answer === 'broken' && previous.failing !== failing) return 0
         if (!exact && !correction) return 0
         // Seeing the same failure once on a later repair makes that build the one to reproduce it on.
@@ -328,8 +329,8 @@ function behavior(run: Run, { details, proofs }: Report) {
     }
     return { settled, claims, reasons }
   }
-  const found = findings(run.cases.filter(item => item.answer === 'broken'), after)
-  const old = findings(run.oldBugs.filter(item => item.answer === 'broken'), before)
+  const found = findings(run.cases.filter(item => item.answer === 'broken'), run.builds.after)
+  const old = findings(run.oldBugs.filter(item => item.answer === 'broken'), run.builds.before)
   return { found, old, fixes, leftOpen, untried }
 }
 

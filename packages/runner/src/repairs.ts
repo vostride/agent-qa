@@ -2,13 +2,13 @@ import { join } from 'node:path'
 import type { decide } from '@vostride/answers/verdict'
 import type { Recording } from '@vostride/protocol/cases'
 import { acceptedCrashes, crashAccepted, crashCheck, crashed, matchesCrash, titleOf } from '@vostride/protocol/crashes'
-import { acceptedValues, failingBuild, type Case, type Run, type SavedExpectation, type Snapshot } from '@vostride/protocol/facts'
-import { reproduceFailure, stillOpen } from '@vostride/protocol/occasional'
+import { acceptedValues, failingBuild, savedBuild, type Case, type Run, type SavedExpectation, type Snapshot } from '@vostride/protocol/facts'
+import { occasional, reproduceFailure, stillOpen, unchanged, unchangedBuild } from '@vostride/protocol/occasional'
 import type { Brief, Remaining } from '@vostride/protocol/session'
 import { simultaneous } from '@vostride/protocol/timing'
 import { CannotBegin } from './cannot-begin.ts'
 import { interruption } from './clock.ts'
-import { citedPages, messages, origins, previousChecks, previousFor } from './repairs/history.ts'
+import { citedPages, controlsOf, finished, messages, origins, previousChecks, previousFor } from './repairs/history.ts'
 import { acceptPromises, sources } from './sources.ts'
 import type { startRun } from './store.ts'
 import { sameCase } from './tools/cases.ts'
@@ -56,14 +56,14 @@ function additional(supplied: Recording[], ids: Map<string, string>, earlier?: R
   }))
 }
 
-// One good replay settles a crash that came every time, but not one that came only sometimes.
-const sometimes = (crash: Previous) => crash.failed! < crash.tried!
-
-function openCrash(recording: Recording, crash: Previous, failing: ReadonlyMap<string, Snapshot>): Case {
+// Replays on the same build count towards how often the crash happened.
+function openCrash(recording: Recording, crash: Previous, tried?: number): Case {
+  const same = tried ? unchangedBuild() : undefined
   return {
-    expectation: recording.expectation, previous: crash, failing: crash.failing ? failing.get(crash.failing) : undefined, restsOn: [],
-    answer: 'could not check', reason: 'not settled', details: stillOpen(crash),
-    remedy: sometimes(crash) ? reproduceFailure(crash, recording) : 'Repeat the verification.',
+    expectation: recording.expectation, previous: crash, failing: savedBuild(crash), restsOn: [],
+    answer: 'could not check', reason: 'not settled', details: stillOpen(crash, same?.details),
+    remedy: same?.remedy ?? (occasional(crash) ? reproduceFailure(crash, recording) : 'Repeat the verification.'),
+    ...(tried && { failed: 0, tried }),
   }
 }
 
@@ -109,12 +109,12 @@ export async function restore(run: Store, signal: AbortSignal) {
       if (given) continue
       const prior = previous.get(id)
       cases.push({
-        expectation: recording.expectation, check: id, previous: prior, failing: prior?.failing ? failing.get(prior.failing) : undefined,
+        expectation: recording.expectation, check: id, previous: prior, failing: savedBuild(prior),
         answer: 'could not check', restsOn: [], reason: 'not settled',
         details: 'The replay has not run.', remedy: 'Repeat the verification.',
       })
     }
-    cases.push(...crashes.map(crash => openCrash(recording, crash, failing)))
+    cases.push(...crashes.map(crash => openCrash(recording, crash)))
     return [{ recording, previous, crashes }]
   })
   const missed = prior?.missed ?? []
@@ -211,27 +211,32 @@ export async function replaySaved(restored: Restored, replay: Replay, changed?: 
       }
       const prior = item.check ? previous.get(item.check) : open ?? (moved?.crashTitle === title ? moved : undefined)
       item.previous = prior
-      if (item.answer !== 'broken') item.failing = prior?.failing ? failing.get(prior.failing) : undefined
+      if (item.answer !== 'broken') item.failing = savedBuild(prior)
       const at = positions.get(item.check ?? open)
       if (at === undefined) saved.cases.push(item)
       else saved.cases[at] = item
     }
-    function passed({ crashedIn, seen }: Previous) {
-      if (!crashedIn) return results.some(c => together ? c.answer === 'works' : c.tried)
+    const played = results.find(c => c.check === check)
+    const tries = (crash: Previous) => crash.crashedIn ? finished(controlsOf(saved, recording, crash)) : played?.tried
+    function passed(crash: Previous) {
+      if (!crash.crashedIn) return results.some(c => together ? c.answer === 'works' : c.tried)
       // A case that passes says nothing about an error of its control until that control has been played to its end again.
       // An accepted error can still stop some of the five that errors in turn need.
-      const known = acceptedCrashes(saved, check, crashedIn)
-      const played = saved.attempts.filter(t => t.build === 'after' && t.control === crashedIn && recording.checks.some(c => c.id === t.check) &&
-        (t.eligible !== false || known.keys().some(title => [t.stop, ...t.failures ?? []].some(f => f && matchesCrash(t, f.id, title)))))
-      return played.some(t => t.eligible !== false) && played.length >= (seen ? 5 : 1)
+      const known = acceptedCrashes(saved, check, crash.crashedIn)
+      const counted = controlsOf(saved, recording, crash).filter(t => t.eligible !== false ||
+        known.keys().some(title => [t.stop, ...t.failures ?? []].some(f => f && matchesCrash(t, f.id, title))))
+      return !!tries(crash) && counted.length >= (crash.seen ? 5 : 1)
     }
-    if (!came.size) {
-      for (const crash of crashes) if (!sometimes(crash) && passed(crash)) settled.push(saved.cases[positions.get(crash)!]!)
+    for (const crash of crashes) {
+      const at = positions.get(crash)!
+      if (came.has(crash.crashTitle)) continue
+      if (unchanged(restored, crash)) saved.cases[at] = openCrash(recording, crash, tries(crash))
+      else if (!came.size && !occasional(crash) && passed(crash)) settled.push(saved.cases[at]!)
     }
     // The next repair would only know how the check failed now.
-    if (moved && (sometimes(moved) || moved.crashedIn && !passed(moved)) && !came.has(moved.crashTitle) &&
-      results.some(c => c.check === check && c.failed)) {
-      saved.cases.push(openCrash(recording, moved, failing))
+    const same = moved && unchanged(restored, moved)
+    if (moved && (same || occasional(moved) || moved.crashedIn && !passed(moved)) && !came.has(moved.crashTitle) && played?.failed) {
+      saved.cases.push(openCrash(recording, moved, same ? tries(moved) : undefined))
     }
     for (const { id, given } of recording.checks) {
       if (given || results.some(c => c.check === id)) continue
@@ -250,12 +255,12 @@ export async function replaySaved(restored: Restored, replay: Replay, changed?: 
 
 // A corrected check without a result has not shown the failure itself, so this run judges it without a history.
 // The next repair still has to know which failure it was meant to look for, and on which build.
-export function keepHistory({ saved, failing, previousFor }: Restored, cases: Case[]) {
+export function keepHistory({ saved, previousFor }: Restored, cases: Case[]) {
   for (const item of cases) {
     const recording = !item.previous && saved.recordings.find(r => r.checks.some(c => c.id === item.check))
     const prior = recording && previousFor(recording).get(item.check!)
     if (!prior) continue
     item.previous = prior
-    if (prior.failing) item.failing = failing.get(prior.failing)
+    if (prior.failing) item.failing = savedBuild(prior)
   }
 }

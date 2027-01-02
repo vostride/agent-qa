@@ -541,12 +541,12 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
       if (entry && shown && !item.picture && readingKeys(entry.check).some(key => onPage(entry.recording.readings[key]!))) {
         fail([...path, 'picture'], 'Missing the picture for this failure')
       }
-      if (failing?.folder !== run.builds.after.folder || failing.hash !== run.builds.after.hash) {
+      if (failing?.folder !== run.builds.after.folder || failing.hash !== run.builds.after.hash || failing.recipe !== run.builds.after.recipe) {
         fail([...path, 'failing'], 'The failure must point to the tested build')
       }
     } else if (failing || previous?.answer === 'broken' || previous?.failing) {
       if (!previous || !failing || failing.folder !== 'builds/failing/' + failing.hash ||
-        (previous.failing && previous.failing !== failing.hash)) {
+        (previous.failing && (previous.failing !== failing.hash || previous.recipe !== failing.recipe))) {
         fail([...path, 'failing'], 'Retain this case’s last failing build')
       }
     }

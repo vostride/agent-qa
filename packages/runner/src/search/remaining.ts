@@ -1,13 +1,13 @@
 import { readingKeys, type Source } from '@vostride/protocol/cases'
 import { byHand, type Case, type Gap, type Run, type SavedExpectation } from '@vostride/protocol/facts'
-import { openFailure, reproduceFailure } from '@vostride/protocol/occasional'
+import { openFailure, reproduceFailure, unchanged } from '@vostride/protocol/occasional'
 import type { Remaining } from '@vostride/protocol/session'
 import { publicRecording } from '../inputs.ts'
 import { steps } from '../report/steps.ts'
 import { surface } from '../tools/evidence.ts'
 
 type Options = {
-  saved: Pick<Run, 'attempts' | 'coverage' | 'expectations' | 'recordings'>
+  saved: Pick<Run, 'attempts' | 'builds' | 'coverage' | 'expectations' | 'recordings'>
   environment: Record<string, string>
   stated: Gap[] // What somebody in this run could not try
 }
@@ -42,7 +42,10 @@ export function remainingWork({ cases, gaps }: Pick<Run, 'cases' | 'gaps'>, { sa
   const unsettled = Map.groupBy(cases.filter(c => c.answer === 'could not check'), c => c.expectation)
   const promises: Remaining['promises'] = []
   for (const e of saved.expectations) {
-    const waiting = unsettled.get(e.id) ?? []
+    const all = unsettled.get(e.id) ?? []
+    // Nobody can settle a failure on the build that showed it. If it shows something new, the check itself can be wrong.
+    const waiting = all.filter(c => c.failed || !unchanged(saved, c.previous))
+    if (all.length && !waiting.length) continue
     const entry = open.has(e.id) && (e.writtenBy !== 'hand' || shared(e, waiting)) && described(e, waiting)
     if (!entry) continue
     const { id, says, as, surface: place, setup, action, loss } = entry

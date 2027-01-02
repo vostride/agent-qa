@@ -172,7 +172,10 @@ export async function snapshot(from: string, tree: Awaited<ReturnType<typeof lis
     Array.from({ length: 8 }, async () => {
       for (const path of rest) {
         signal?.throwIfAborted()
-        hashes.push([path, await digest(join(from, path), signal, to && join(to, path))])
+        const content = await digest(join(from, path), signal, to && join(to, path))
+        // Making a script executable can be the whole fix.
+        const { mode } = await lstat(join(to ?? from, path))
+        hashes.push([path, mode & 0o111 ? content + ' executable' : content])
       }
     }),
   )

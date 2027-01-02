@@ -62,8 +62,14 @@ async function read(path: string, signal?: AbortSignal) {
   return await file.readFile({ signal })
 }
 
+// Adding a person or a starting value leaves the app as it was.
+function recipeHash({ image, start, environment, ready }: Asked['recipe']) {
+  return hash('sha256', JSON.stringify([image, start, Object.entries(environment).toSorted(), ready]))
+}
+
 function checkInput(run: Run, asked: Asked) {
   if (!!asked.earlier !== !!run.earlier || (asked.earlier ? run.fix : run.message) !== asked.message ||
+      run.builds.after.recipe !== recipeHash(asked.recipe) ||
       ((!asked.earlier || asked.request !== undefined) && run.request !== asked.request) ||
       asked.decisions.some(d => !run.decisions.some(s => d.title === s.title && d.words === s.words))) {
     throw new Error('asked.json does not match this result')
@@ -180,15 +186,24 @@ export async function startRun(root: string, input: string, sources: Sources, si
       }
     }
     const changed = await snapshot(after, trees.after, signal, join(folder, 'builds/after'))
-    builds = { before: { folder: 'builds/before', hash: original.hash }, after: { folder: 'builds/after', hash: changed.hash } }
+    builds = {
+      before: { folder: 'builds/before', hash: original.hash },
+      after: { folder: 'builds/after', hash: changed.hash, recipe: recipeHash(asked.recipe) },
+    }
     skills = await readSkills(destination)
     if (earlier && prior) {
       await mkdir(join(folder, 'builds/failing'))
       for (const build of failingBuilds(earlier).values()) {
         if (failing.has(build.hash)) continue
         const path = 'builds/failing/' + build.hash
-        await checkBuild(prior, build, signal, join(folder, path))
+        const saved = await checkBuild(prior, build, signal, join(folder, path))
         failing.set(build.hash, { folder: path, hash: build.hash })
+        if (build.hash === changed.hash || differentFile(saved, changed)) continue
+        // Installing the same packages again repairs nothing.
+        const { folder: copy } = builds.after
+        await rm(join(folder, copy), { recursive: true })
+        await checkBuild(prior, build, signal, join(folder, copy))
+        builds.after.hash = build.hash
       }
     }
     signal.throwIfAborted()

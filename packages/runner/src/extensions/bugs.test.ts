@@ -896,6 +896,26 @@ test('a command with no reading needs a successful exit even when the same recor
   expect(bugs(fix, known).fixed).toEqual([])
 })
 
+test('the same files can be their own repair under another recipe only if they failed every time', () => {
+  const first = empty()
+  const build = first.builds.after
+  build.recipe = 'a'.repeat(64)
+  room(first, '/hall', 'Wrong count')
+  const [known] = previous(first)
+  const fix = { ...empty(), id: '2', earlier: 'runs/1' }
+  fix.builds.after.recipe = 'b'.repeat(64)
+  const saved = room(fix, '/hall', 'Wrong count', { after: '3' })
+  saved.previous = { answer: 'broken', run: '1', failing: build.hash, recipe: build.recipe, failed: 2, tried: 2 }
+  saved.failing = { ...build, folder: 'builds/failing/' + build.hash }
+  expect(bugs(parseRun(JSON.stringify(fix)), [known!]).fixed).toEqual(['ticket-0'])
+  fix.builds.after.recipe = build.recipe
+  expect(bugs(parseRun(JSON.stringify(fix)), [known!]).reasons.get('ticket-0')).toEqual({ case: 0, text: 'The build has not changed since it failed.' })
+  fix.builds.after.recipe = 'b'.repeat(64)
+  const occasional = structuredClone(known!)
+  if (occasional.identity.kind === 'behavior') occasional.identity.checks[0]!.bad.tried = 5
+  expect(bugs(parseRun(JSON.stringify(fix)), [occasional]).untried).toEqual(['ticket-0'])
+})
+
 test('a confirmed failure after a verified repair begins a new occurrence', () => {
   const first = empty()
   room(first, '/hall', 'Wrong count')

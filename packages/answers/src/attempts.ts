@@ -1,6 +1,6 @@
 import { onPage, readingKeys, type Check, type Recording, when } from '@vostride/protocol/cases'
-import { byHand, ownFailure, type Case, type Control, type Next, type SavedExpectation } from '@vostride/protocol/facts'
-import { intermittentCrash, occasional, reproduceFailure, stillOpen } from '@vostride/protocol/occasional'
+import { byHand, ownFailure, savedBuild, type Case, type Control, type Next, type SavedExpectation } from '@vostride/protocol/facts'
+import { intermittentCrash, occasional, reproduceFailure, stillOpen, unchanged, unchangedBuild } from '@vostride/protocol/occasional'
 import { bothOrders, needsOrder, releaseOrder, simultaneous } from '@vostride/protocol/timing'
 import { alternative, controlFor, controlOn, retry, type Pending } from './attempts/controls.ts'
 import { dependsOnOrder, nextTrial, paired, retryMisses } from './attempts/rounds.ts'
@@ -129,7 +129,7 @@ function study(check: Check, data: Series, subject: RecordedCase, title?: string
     ? [example, ...first.filter(t => t !== example)] : first
   const image = example && picture(example, check)
   const comparison = !crash && example?.results.get(check.id)
-  const hash = previous?.failing
+  const failing = savedBuild(previous)
   const source = {
     expectation: subject.expectation.id, check: separate ? undefined : check.id, title: subject.recording.ifBroken,
     restsOn: [...cited, ...confirming].map(t => evidence(check, t)!),
@@ -139,7 +139,7 @@ function study(check: Check, data: Series, subject: RecordedCase, title?: string
     ...(image && { picture: image }),
     ...(comparison && { missing: comparison.missing, tooMuch: comparison.tooMuch }),
     ...(comparison && comparison.limitation && { limitation: comparison.limitation }),
-    ...(previous && { previous }), ...(hash && { failing: { folder: 'builds/failing/' + hash, hash } }),
+    ...(previous && { previous }), ...(failing && { failing }),
   }
   const inconsistent = (items: Trial[]) => {
     const failed = (t: Trial) => crash ? !!t.crash : !t.crash && !t.absent && t.results.get(check.id)!.result === 'fail'
@@ -318,6 +318,10 @@ export function assess(subject: RecordedCase, facts: Facts): { cases: Case[], ne
     }
     if (hasFailure && !previous?.failing) return { ...source, answer: 'works' }
     if (again > 0) return pending(unsettled('The comparison is unfinished.', Array.from({ length: again }, () => controlOn('after', recording, control!))))
+    if (unchanged(facts, previous)) {
+      const { details, remedy } = unchangedBuild(previous!.crashTitle)
+      return pending(unsettled(details, [], remedy))
+    }
     if (previous && open.includes(previous)) {
       if (occasional(previous)) {
         return pending(unsettled(stillOpen(previous), [{ ask: 'another recording' }], reproduceFailure(previous, recording)))
