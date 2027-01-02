@@ -119,7 +119,7 @@ For a table row, use the exact text of a cell that identifies just that row. For
 
 Each attempt gets a fresh copy of the starting data. To try a first install, put `"data": "empty"` in the recording. This skips the saved files of both the app and its services. To use a starting value, add `"values": { "note": { "startData": "First note" } }` to the recording. Then `/notes/{note}` opens `/notes/42` with the example above.
 
-Mark the action that should make the check pass with `deciding: true`. Here, vostride tries the passing case again without pressing Count to see whether the check can catch the difference. A failing case runs again on both builds.
+Mark the action that should make the check pass with `deciding: true`. Here, vostride tries the passing case again without pressing Count to see whether the check can catch the difference. A failing case runs again on both builds. If the app itself fails in the extra try, for example with HTTP 502, vostride repeats that try on both builds too, and the error counts like any other.
 
 Where nothing may happen, such as no reminder a day too early, leaving a step out shows nothing. Say in `control` what to try in its place, and there the check has to fail. That is somebody who may, `"control": { "as": { "visitor": "olga" } }`, or another step for the first one, such as this one of an [extension](#extensions).
 
@@ -304,7 +304,7 @@ For `mail mails` and `mail links`, add `"with": { "to": "robin@example.org" }`. 
 
 Set `earlier` to the previous run folder relative to the input file, keep the original `before`, put the fixed build in `after` and describe the fix in `message`. Leave out `request` to keep the original. All earlier cases run first, without Claude. Then Claude tries what the earlier run left open and looks for related cases that the fix may have missed.
 
-If a check failed only sometimes, one passing replay leaves it open. Claude then looks for a case that meets the same crash or wrong value in five fresh attempts on the saved failing build and passes on the repair. A second reader checks that it still tests the whole promise. A case of your own stays as it is and runs again with every fix. If a case ended in different errors, vostride tries the repair five times.
+If a check failed only sometimes, one passing replay leaves it open. Claude then looks for a case that meets the same crash or wrong value in five fresh attempts on the saved failing build and passes on the repair. A second reader checks that it still tests the whole promise. This also applies to a crash that came only without the deciding step, as another person or with another step. A case of your own stays as it is and runs again with every fix. If a case ended in different errors, vostride tries the repair five times.
 
 For simultaneous actions, the repair must pass five times. With two people, vostride alternates who goes first. If the check failed only sometimes, the saved failing build must show that failure twice in up to five tries, in the order that exposed it. This also applies to crashes. If the app stopped before that order was known, vostride alternates here too. A different recording for a failure seen only once must still reproduce it five times.
 

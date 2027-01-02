@@ -2,7 +2,7 @@ import { effectId, type Asked, type Recording } from '@vostride/protocol/cases'
 import { acceptedCrashes, crashCheck, crashTitle, failedStart } from '@vostride/protocol/crashes'
 import { acceptedValues, byHand, explainedFailure, knownFailure, originalCheck, ownFailure } from '@vostride/protocol/facts'
 import type {
-  Accessibility, Case, Gap, Progress, Reading, Run, SavedExpectation, Scan, SecondLook, Violation,
+  Accessibility, Case, Control, Gap, Progress, Reading, Run, SavedExpectation, Scan, SecondLook, Violation,
 } from '@vostride/protocol/facts'
 import { listFor, readingsFor, witnessedPairs } from '@vostride/protocol/measurements'
 import { occasional, openFailure, reproduces } from '@vostride/protocol/occasional'
@@ -32,9 +32,9 @@ export function violationTitle(node: Violation) {
 function evidence(facts: Facts) {
   const readings = new Map(facts.readings.map(r => [r.id, r]))
   const recording = new Map(facts.recordings.flatMap(r => r.checks.map(c => [c.id, r] as const)))
-  const unavailable = facts.attempts.filter(a => a.purpose === 'before' && a.steps.some(s => s.result.outcome === 'not sent'))
+  const unavailable = facts.attempts.filter(a => a.build === 'before' && a.purpose !== 'look' && a.steps.some(s => s.result.outcome === 'not sent'))
   const observed = new Set<string>()
-  const trials = new Map<string, { attempt: string, crash?: string }>()
+  const trials = new Map<string, { attempt: string, crash?: string, control?: Control }>()
   const scans = new Map<string, Violation[]>()
   function keep(scan?: Scan) {
     if (scan?.id && scan.state === 'complete') scans.set(scan.id, scan.violations)
@@ -42,8 +42,9 @@ function evidence(facts: Facts) {
   for (const attempt of facts.attempts) {
     for (const { result } of attempt.steps) keep(result.scan)
     for (const { result } of attempt.looks ?? []) keep(result.scan)
-    if (attempt.build !== 'after' || attempt.purpose === 'control') continue
-    // An app crash can end the attempt before it has a reading to compare.
+    if (attempt.build !== 'after') continue
+    const { control } = attempt
+    // An app crash can end the attempt before it has a reading to compare. In a control it counts as well.
     if (attempt.purpose !== 'look') {
       for (const failure of attempt.failures ?? []) {
         // An update attempt runs on the original build until the switch.
@@ -51,13 +52,13 @@ function evidence(facts: Facts) {
         const update = (replay?.steps.findIndex(s => s.do === 'update') ?? -1) + 1
         if ((failure.step ?? attempt.steps.at(-1)?.number ?? 0) < update) continue
         const crash = crashTitle(failure)
-        if (crash) trials.set(failure.id, { attempt: attempt.id, crash })
+        if (crash) trials.set(failure.id, { attempt: attempt.id, crash, control })
       }
       if (attempt.stop?.cause === 'app' && attempt.stop.build === 'after') {
-        trials.set(attempt.stop.id, { attempt: attempt.id, crash: failedStart })
+        trials.set(attempt.stop.id, { attempt: attempt.id, crash: failedStart, control })
       }
     }
-    if (attempt.stop || attempt.reason) continue
+    if (control || attempt.stop || attempt.reason) continue
     for (const look of attempt.looks ?? []) observed.add(look.id)
     for (const id of attempt.readings) {
       const reading = readings.get(id)
@@ -90,10 +91,10 @@ function evidence(facts: Facts) {
   const hasCrash = (item: Case) => item.previous?.crash || item.restsOn.some(id => trials.get(id)?.crash)
   // Nothing is left to try where an accepted crash comes every time.
   function acceptedCrash(item: Case) {
-    const accepted = acceptedCrashes(facts, crashCheck(facts, item))
+    const check = crashCheck(facts, item)
     const stops = item.restsOn.map(id => {
-      const title = trials.get(id)?.crash ?? ''
-      return facts.decisions.some(d => d.title === title) && accepted.get(title)
+      const { crash = '', control } = trials.get(id) ?? {}
+      return facts.decisions.some(d => d.title === crash) && acceptedCrashes(facts, check, control).get(crash)
     })
     if (stops.length && stops.every(often => often === 'always')) return true
     // A race needs all of its five trials, so the ones that passed beside it are not enough.
@@ -116,7 +117,7 @@ function evidence(facts: Facts) {
       const check = entry.checks.find(c => !c.given)?.id
       if (acceptedCrashes(facts, check).has(title)) continue
       // As for any separate crash, a passing trial needs a reading of the first effect.
-      const tried = facts.attempts.filter(t => t.expectation === trace.expectation && t.check === trace.check && eligible(t) &&
+      const tried = facts.attempts.filter(t => !t.control && t.expectation === trace.expectation && t.check === trace.check && eligible(t) &&
         (t.failures?.some(f => trials.has(f.id)) || t.stop && trials.has(t.stop.id) ||
           t.readings.some(id => readings.get(id)?.check === check && trials.has(id)))).length
       const image = failure.kept?.find(name => /\.(?:png|jpe?g|webp)$/i.test(name))
@@ -420,7 +421,8 @@ export function decide(facts: Facts): Verdict {
       if (e.basis === 'idea' && e.loss && !proof.crash) confirmedLoss.add(e.id)
       const { next, ...finding } = item
       const old = item.old || opinion.old
-      if (old && e.basis !== 'current' && !sameFailure) {
+      // A promise of the change says nothing about an error that came only in a control.
+      if (old && (e.basis !== 'current' || proof.control) && !sameFailure) {
         oldBugs.push({ ...finding, title, old })
         const stillOpen = unproven && knownFailure(prior) && prior?.answer !== 'works'
         if (prior?.failing && !prior.crash && (proof.crash || stillOpen)) {

@@ -1,6 +1,8 @@
-import { bindings, groups, needsTiming, ofCommand, ofExtension, when, type Read, type Recording, type Step } from '@vostride/protocol/cases'
+import {
+  bindings, groups, needsTiming, ofCommand, ofExtension, readInControl, readingStep, stepsIn, when, type Read, type Recording, type Step,
+} from '@vostride/protocol/cases'
 import type { PlayedStep, Trace } from '@vostride/protocol/facts'
-import { groupKind } from '@vostride/protocol/timing'
+import { groupKind, omittedStep } from '@vostride/protocol/timing'
 import { publicInputs, publicStep } from '../inputs.ts'
 import { literal } from '../plain.ts'
 
@@ -91,10 +93,11 @@ function during(line: string, index: number, group: Step[], timing: PlayedStep['
 
 export function timings(recording: Recording, attempt: Trace, passing = false) {
   const lines = new Set<string>()
+  const actions = stepsIn(recording, attempt.control)
   for (const step of attempt.steps) {
-    if (!step.timing || !needsTiming(recording.steps, step.number)) continue
+    if (!step.timing || !needsTiming(actions, step.number)) continue
     if (passing && (step.timing === 'forward' || step.timing === 'reverse')) continue
-    const line = outcome(recording.steps, step)
+    const line = outcome(actions, step)
     if (line) lines.add(line)
   }
   return [...lines].join(' ')
@@ -103,6 +106,9 @@ export function timings(recording: Recording, attempt: Trace, passing = false) {
 export function steps(recording: Recording, attempt: Trace, keys: string[], through?: number) {
   // The run keeps the names of seed values. The actual destination and newly made keys belong to this attempt.
   const seeds = Object.fromEntries(Object.entries(recording.values ?? {}).map(([key, value]) => [value.startData, '{' + key + '}']))
+  const { control } = attempt
+  const actions = stepsIn(recording, control)
+  const omitted = omittedStep(actions, control)
   const values = bindings(recording, seeds)
   const lines: string[] = []
   if (recording.data === 'empty') lines.push('Start with an empty data folder')
@@ -111,8 +117,8 @@ export function steps(recording: Recording, attempt: Trace, keys: string[], thro
   }
   function readAt(number?: number) {
     for (const key of keys) {
-      if (recording.readAfter?.[key] !== number) continue
-      const item = values.read(recording.readings[key]!)
+      if (readingStep(recording, key, control) !== number) continue
+      const item = values.read(readInControl(recording.readings[key]!, recording.control, control))
       const verb = 'file' in item ? `downloads ${quote(item.link)} from row ${quote(item.file)} and reads` : 'reads'
       lines.push(ofCommand(item) ? `Read the output of ${quote(item.result)}` : `${who(item)} ${verb} ${target(item)}`)
     }
@@ -120,9 +126,9 @@ export function steps(recording: Recording, attempt: Trace, keys: string[], thro
   readAt(0)
   // A failure on the first action can still involve the rest of its group.
   let offset = 0
-  for (const group of groups(recording.steps)) {
-    if (offset >= attempt.steps.length || through && offset >= through) break
+  for (const group of groups(actions, omitted)) {
     const played = attempt.steps.slice(offset, offset + group.length)
+    if (!played.length || through && played[0]!.number > through) break
     offset += group.length
     const timing = played.at(-1)?.timing
     for (const [index, current] of played.entries()) {
@@ -134,14 +140,15 @@ export function steps(recording: Recording, attempt: Trace, keys: string[], thro
       const name = 'result' in step && step.result ? ` (result ${quote(step.result)})` : ''
       const line = from ? action(step) + ' from ' + target(from) :
         action(publicStep(step, result, {}, recording.values), result.after?.path)
-      const note = current.timing && timing !== 'late' && outcome(recording.steps, current)
+      const note = current.timing && timing !== 'late' && outcome(actions, current)
       lines.push(during(line, index, group, timing) + dialog + name + (note ? '. ' + note : ''))
       if (current.timing === 'late') lines.push('Only now the answer arrives')
       values.record(step, result)
       readAt(number)
     }
   }
-  if (attempt.steps.length === recording.steps.length && attempt.steps.every(s => s.result.outcome === 'done')) readAt()
+  const all = actions.length - (omitted ? 1 : 0)
+  if (attempt.steps.length === all && attempt.steps.every(s => s.result.outcome === 'done')) readAt()
   for (const [key, value] of Object.entries(recording.values ?? {})) {
     if (lines.some(line => line.includes('{' + key + '}'))) lines.unshift(`Use ${quote(value.startData)} for {${key}}`)
   }

@@ -372,6 +372,41 @@ test.each([
   }
 })
 
+test.each([
+  ['as another person', seats(), { as: { Rae: 'Lou' } }, 'forward',
+    '3. Lou clicks button “Book morning”\n4. At the same moment Kit clicks button “Book evening”. Lou’s request went first.\n', 'Lou’s request went first. '],
+  ['with another step', sample('The list shows the month.', {
+    steps: [open, { ...button, name: 'Find today' }, { ...button, name: 'Find month' }],
+    readings: { list: { as: 'Rae', role: 'list' } }, checks: [{ id: 'matches', reading: 'list', equals: 'May' }],
+  }), { number: 3, step: { ...button, name: 'Find week', when: early } }, 'late',
+    '2. Rae clicks button “Find today”\n3. Before the answer arrives, Rae clicks button “Find week”\n4. Only now the answer arrives\n',
+    'The answer arrived after the next action. '],
+] as const)('an error that came only %s keeps the actions and the timing of those attempts', (control, run, changed, timing, actions, before) => {
+  const script = run.recordings[0]!
+  const check = script.checks[0]!
+  script.control = structuredClone(changed) as Recording['control']
+  for (const step of script.steps) if ('deciding' in step) delete step.deciding
+  const values = { left: full, right: [], list: 'Week' }
+  for (const id of ['old1', 'new1', 'old2', 'new2']) {
+    const attempt = { id, purpose: 'control', control } as const
+    const trace = Object.assign(play(run, id, id.startsWith('new') ? 'after' : 'before', timing, values), attempt)
+    if (trace.build === 'after') {
+      trace.readings = []
+      trace.failures = [{ kind: 'response', step: script.steps.length, id: id + '-down', status: 503, place: '/book', details: 'Busy' }]
+      run.readings = run.readings.filter(r => r.attempt.id !== id)
+      run.files = run.files.filter(f => !f.path.startsWith('files/' + id + '/'))
+    }
+    for (const r of run.readings) if (r.attempt.id === id) Object.assign(r, { attempt, person: changed && 'as' in changed && r.person === 'Rae' ? 'Lou' : r.person })
+  }
+  run.cases.push({ expectation, check: check.id, answer: 'broken', title, failed: 2, tried: 2, old: false, failing: run.builds.after,
+    restsOn: ['new1-down', 'new2-down'], before: ['old1-' + check.reading, 'old2-' + check.reading] })
+  for (const text of Object.values(reopened(run))) {
+    expect(text.replaceAll(/\n +/g, '\n')).toContain(actions)
+    expect(text).toMatch(new RegExp('Old build +' + before))
+    expect(text).toContain(`2 of 2 times ${control}`)
+  }
+})
+
 test('the held reply arrives after the last input and before the reading', () => {
   const run = search()
   for (const i of [0, 1]) {

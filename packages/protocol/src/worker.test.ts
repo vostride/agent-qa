@@ -117,6 +117,11 @@ test('a start probe or a different control cannot stand in for the requested att
   ]) expect(begin.params.safeParse({ ...start, attempt }).success).toBe(false)
   const attempt = { id: 't3', purpose: 'control', control: 'on the failing build' }
   expect(begin.params.parse({ ...start, attempt, build: 'failing' }).attempt).toEqual(attempt)
+  const other = { ...attempt, control: 'without the deciding step' }
+  for (const build of ['before', 'after', 'failing']) {
+    expect(begin.params.safeParse({ ...start, attempt, build }).success).toBe(build === 'failing')
+    expect(begin.params.safeParse({ ...start, attempt: other, build }).success).toBe(build !== 'failing')
+  }
 })
 
 test('the worker uses distinct local proxies and only takes actions for a person', () => {

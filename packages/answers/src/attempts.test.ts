@@ -10,6 +10,7 @@ const again = { purpose: 'again', build: 'after' }
 const omit = 'without the deciding step'
 const saved = 'on the failing build'
 const control = { purpose: 'control', build: 'after', control: omit }
+const original = { ...control, build: 'before' }
 const snapshot = { purpose: 'control', build: 'failing', control: saved, failing: hash }
 const record = { ask: 'another recording' }
 const review = { ask: 'second look' }
@@ -47,7 +48,7 @@ function example(changes: Partial<Recording> = {}) {
     omissions: [], listFinished: false, lastLook: false,
   }
   function play(id: string, purpose: Purpose, values: unknown[] = [], options: Partial<Trace> = {}) {
-    const build: Trace['build'] = purpose === saved ? 'failing' : purpose === 'before' ? 'before' : 'after'
+    const build = options.build ?? (purpose === saved ? 'failing' : purpose === 'before' ? 'before' : 'after')
     const attempt = purpose === 'first' || purpose === 'before' || purpose === 'again' || purpose === 'look'
       ? { id, purpose } : { id, purpose: 'control' as const, control: purpose }
     const trace: Trace = {
@@ -717,11 +718,255 @@ test('each control that an accepted error interrupts is played again, up to five
   expect(result().next).toEqual([snapshot])
   play('then4', saved, ['ready'])
   expect(result()).toMatchObject({ next: [], cases: [{ answer: 'works', control: saved, restsOn: ['n1-label', 'then4-label'] }] })
-  const never = accepting('sometimes')
-  never.pair(1, ['sent'])
-  for (const i of [1, 2, 3, 4, 5]) never.interrupt(never.play('skipped' + i, omit))
-  expect(never.result()).toMatchObject({ next: [record], cases: [{ answer: 'could not check', reason: 'cannot be read' }] })
+  const always = accepting('sometimes')
+  always.pair(1, ['sent'])
+  for (const i of [1, 2, 3, 4, 5]) always.interrupt(always.play('skipped' + i, omit))
+  expect(always.result().next).toEqual(Array.from({ length: 5 }, () => original))
+  for (const i of [1, 2, 3, 4, 5]) always.play('original' + i, omit, ['ready'], { build: 'before' })
+  expect(always.result()).toMatchObject({ next: [], cases: [{ answer: 'broken', failed: 5, tried: 5 }] })
 })
+
+// What the app answers in the control, on the new build or on the original one.
+function comparing(changes: Partial<Recording> = {}, kind: typeof alternatives[number][0] = omit) {
+  const all = example(changes)
+  all.pair(1, ['sent'])
+  let n = 0
+  const respond = (build: 'before' | 'after') => (...answers: (number | string)[]) => answers.map(answer => {
+    const id = build + ++n
+    return typeof answer === 'string' ? all.play(id, kind, [answer], { build }) :
+      all.play(id, kind, [], { build, eligible: false, reason: 'effect unknown', failures: [{ ...busy, id: id + '-error', status: answer, step: 1 }] })
+  })
+  // The old build gets an error when it plays the case itself.
+  function oldError() {
+    all.play('o2', 'before', [], { failures: [{ ...busy, id: 'busy', step: 1 }] })
+    for (const i of [3, 4, 5]) all.play('o' + i, 'before', ['sent'])
+    for (const i of [2, 3, 4, 5]) all.play('n' + i, 'again', ['sent'])
+  }
+  return { ...all, now: respond('after'), then: respond('before'), oldError }
+}
+
+const status = (code: number) => `/order answered with status ${code}`
+
+test.each(alternatives)('an error %s is broken once it has come twice and never on the old build', (kind, changed) => {
+  const { now, then, result, run } = comparing({ control: changed }, kind)
+  const fresh = { ...control, control: kind }
+  const old = { ...original, control: kind }
+  now(502)
+  expect(result()).toMatchObject({ next: [old, old, fresh], cases: [{ check: 'label', answer: 'could not check', failed: 1, tried: 1 }] })
+  then('ready', 'ready')
+  now(502)
+  expect(result()).toMatchObject({ next: [], cases: [{
+    check: 'label', answer: 'broken', old: false, failed: 2, tried: 2, failing: run.builds.after,
+    restsOn: ['after1-error', 'after4-error'], before: ['before2-label', 'before3-label'],
+  }] })
+})
+
+test('one error in five controls stays open beside four that show the difference', () => {
+  const { now, then, result } = comparing()
+  now(502, 'ready')
+  then('ready', 'ready')
+  expect(result().next).toEqual([control, control, control, original, original, original])
+  now('ready', 'ready', 'ready')
+  then('ready', 'ready', 'ready')
+  expect(result()).toMatchObject({ next: [record], cases: [{
+    answer: 'could not check', failed: 1, tried: 5, details: `“${status(502)}” came 1 of 5 times without the deciding step.`,
+  }] })
+})
+
+test('two errors that take turns in the control are two bugs, and only one has the place of the check', () => {
+  const { now, then, result } = comparing()
+  now(502, 503, 'ready', 'ready', 'ready')
+  then('ready', 'ready', 'ready', 'ready', 'ready')
+  const { next, cases } = result()
+  expect(next).toEqual([])
+  expect(cases).toMatchObject([
+    { check: 'label', answer: 'broken', failed: 2, seen: 1, tried: 5, restsOn: ['after1-error', 'after2-error'] },
+    { check: undefined, answer: 'broken', failed: 2, seen: 1, tried: 5, restsOn: ['after2-error', 'after1-error'] },
+  ])
+})
+
+test.each(['in the same control', 'in the case itself'])('an error that the old build shows too %s is an old bug', where => {
+  const { now, then, oldError, result } = comparing()
+  if (where === 'in the case itself') {
+    oldError()
+    then('ready', 'ready')
+  } else then(503, 503)
+  now(503, 503)
+  const { next, cases } = result()
+  // The check still has nothing that shows it can fail.
+  expect(next).toEqual([record])
+  expect(cases).toMatchObject([{ check: 'label', answer: 'could not check', failed: 0 }, { check: undefined, answer: 'broken', old: true, failed: 2 }])
+})
+
+test('an error in the control counts even if that control spoils the setup of the check', () => {
+  const { pair, play, result } = example({ checks: [{ ...label, given: true }, count] })
+  pair(1, ['sent', '6'], ['sent', '6'])
+  for (const i of [1, 2]) {
+    play('new' + i, omit, [], { eligible: false, reason: 'effect unknown', failures: [{ ...busy, id: 'busy' + i, step: 1 }] })
+    play('old' + i, omit, ['ready', '6'], { build: 'before' })
+  }
+  expect(result()).toMatchObject({ next: [], cases: [{ check: 'count', answer: 'broken', failed: 2, old: false }] })
+})
+
+test('another error on the old build leaves the one in the control open', () => {
+  const { now, then, result } = comparing()
+  now(502, 502)
+  then(503, 503)
+  expect(result()).toMatchObject({ next: [], cases: [{ check: 'label', answer: 'could not check', failed: 2, old: false }] })
+})
+
+const [opened, sent] = order.steps
+const update = { do: 'update' } as const
+
+test.each<[string, Partial<Recording>, typeof alternatives[number][0], number, boolean]>([
+  ['after the update', { steps: [opened!, sent!, update, opened!] }, omit, 4, true],
+  ['before the update', { steps: [opened!, sent!, update, opened!] }, omit, 1, false],
+  ['that leaves the update out', { steps: [opened!, { ...update, deciding: true }, opened!] }, omit, 3, false],
+  ['that replaces the update', { steps: [opened!, update, opened!], control: { number: 2, step: opened! } }, 'with another step', 3, false],
+  ['before an update of its own', { control: { number: 2, step: update } }, 'with another step', 1, false],
+])('an error in a control %s counts only if the new build was running', (_when, changes, kind, step, counts) => {
+  const { pair, play, result } = example(changes)
+  pair(1, ['sent'])
+  play('busy', kind, [], { eligible: false, reason: 'effect unknown', details: busy.details, failures: [{ ...busy, id: 'busy-error', step }] })
+  expect(result()).toMatchObject({
+    next: counts ? [{ build: 'before' }, { build: 'before' }, { build: 'after' }] : [record],
+    cases: [{ check: 'label', answer: 'could not check', failed: Number(counts), ...(!counts && { details: busy.details }) }],
+  })
+})
+
+test('a control that the old build cannot play is named also if that build gets another error in the case itself', () => {
+  const { now, oldError, play, result } = comparing()
+  const because = 'There is no button.'
+  oldError()
+  now(502, 502)
+  for (const id of ['old1', 'old2']) {
+    play(id, omit, [], { build: 'before', eligible: false, reason: 'does not fit', details: because, steps: [{ number: 1, result: { outcome: 'not sent', because } }] })
+  }
+  expect(result()).toMatchObject({ next: [record], cases: [{
+    answer: 'could not check', failed: 2, details: 'The case could not be played without the deciding step. ' + because,
+  }] })
+})
+
+test.each([
+  ['a page that refuses it', 'broken'], ['a missing button after that step', 'broken'],
+  ['a missing button at that step', 'could not check'], ['a button there that only the change has added', 'broken'],
+  ['an unknown effect after that step', 'could not check'], ['a failed extension after that step', 'could not check'],
+])('where the old build ends its control with %s, the error is %s', (end, answer) => {
+  const { now, play, result } = comparing({ steps: [...order.steps, { do: 'click', as, role: 'button', name: 'Print' }] })
+  const opened = { number: 1, result: { outcome: 'done' } } as const
+  const missing = { outcome: 'not sent', because: 'There is no button.' } as const
+  now(502, 502)
+  for (const id of ['old1', 'old2']) {
+    const early = { build: 'before', eligible: false, reason: 'does not fit', details: 'There is no button.', steps: [opened, { number: 3, result: missing }] } as const
+    if (end === 'a page that refuses it') play(id, omit, [refused], { build: 'before' })
+    else if (end === 'a missing button after that step') play(id, omit, ['ready'], { ...early, steps: [...early.steps] })
+    else if (end === 'an unknown effect after that step') {
+      play(id, omit, [], { ...early, steps: [opened, { number: 3, result: { outcome: 'unknown', because: 'Nobody saw it arrive.' } }] })
+    } else if (end === 'a failed extension after that step') {
+      play(id, omit, [], { ...early, steps: [...early.steps], failures: [{ id: id + '-service', kind: 'extension', step: 3, details: 'The printer service stopped.' }] })
+    } else play(id, omit, [], { ...early, steps: [{ number: 1, result: missing }] })
+  }
+  const added = end === 'a button there that only the change has added' ? new Set(['old1', 'old2']) : undefined
+  expect(result(added)).toMatchObject({ next: answer === 'broken' ? [] : [record], cases: [{ answer, failed: 2, tried: 2 }] })
+})
+
+test('an error in the control also counts where the reply that the check reads went with the step', () => {
+  const { pair, play, result } = example({
+    steps: [order.steps[0]!, { do: 'request', as, method: 'POST', path: '/order/send', result: 'sent', deciding: true }],
+    readings: { ...order.readings, state: { as, result: 'sent', field: 'body' } }, checks: [label, count],
+  })
+  pair(1, ['sent', '6'], ['sent', '6'])
+  for (const i of [1, 2, 3, 4, 5]) {
+    if (i % 2) play('old' + i, omit, [undefined, '6'], { build: 'before' })
+    const stopped = i === 1 || i === 3
+    play('new' + i, omit, stopped ? [] : [undefined, '6'],
+      stopped ? { eligible: false, reason: 'effect unknown', failures: [{ ...busy, id: 'busy' + i, step: 1 }] } : {})
+    if (i % 2 === 0) play('old' + i, omit, [undefined, '6'], { build: 'before' })
+  }
+  expect(result().cases).toMatchObject([
+    { check: 'count', answer: 'could not check', failed: 0 },
+    { check: 'label', answer: 'broken', failed: 2, tried: 5, before: ['old1-count', 'old2-count', 'old3-count', 'old4-count', 'old5-count'] },
+  ])
+})
+
+test('an error that both builds show now and then in the control hides neither the difference nor itself', () => {
+  const { now, then, result } = comparing()
+  now(503, 'ready', 'ready', 'ready', 'ready')
+  then(503, 'ready', 'ready', 'ready', 'ready')
+  expect(result().cases).toMatchObject([
+    { check: 'label', answer: 'works', control: omit, restsOn: ['n1-label', 'after2-label'] }, { check: undefined, failed: 1, tried: 5, old: true },
+  ])
+})
+
+test('a background request that fails in the same control on both builds says nothing about the change', () => {
+  const { pair, play, result, run } = example()
+  const background: Failure = { id: 'map', kind: 'response', place: '/map', status: 502, step: 1, details: 'Unavailable.', background: { noRoute: true } }
+  pair(1, ['sent'])
+  play('skipped', omit, [nowhere], { failures: [background] })
+  run.readings.at(-1)!.after = page({ kind: 'response', path: '/map', status: 502 })
+  expect(result().next).toEqual([original, original, control])
+  play('original', omit, [nowhere], { build: 'before', failures: [{ ...background, id: 'old' }] })
+  expect(result()).toMatchObject({ next: [record], cases: [{ answer: 'could not check', failed: 0 }] })
+  run.readings.find(r => r.id === 'n1-label')!.after = page({ kind: 'response', path: '/map', status: 502 })
+  expect(result()).toMatchObject({ next: [], cases: [{ answer: 'works', control: omit }] })
+})
+
+test('a background error in the control was already present in the case on the old build', () => {
+  const { play, result } = example()
+  const failure = (id: string): Failure => ({
+    id, kind: 'response', place: '/map', status: 502, step: 1, details: 'Unavailable.', background: { noRoute: false },
+  })
+  play('o1', 'before', ['sent'], { failures: [failure('old')] })
+  play('n1', 'first', ['sent'])
+  for (const i of [1, 2]) {
+    play('new' + i, omit, ['ready'], { failures: [failure('new-map' + i)] })
+    play('old' + i, omit, ['ready'], { build: 'before' })
+  }
+  expect(result().cases).toMatchObject([{ answer: 'could not check', failed: 0 }, { answer: 'broken', old: true, failed: 2 }])
+})
+
+test('a blocked request that both builds send leaves the control of the old build healthy, also at another step', () => {
+  const { play, result } = example()
+  const blocked = (id: string, step: number): Failure => ({
+    id, kind: 'response', background: { noRoute: true }, place: '/map', status: 502, step, details: 'Unavailable.',
+  })
+  play('o1', 'before', ['sent'], { failures: [blocked('old', 2)] })
+  play('n1', 'first', ['sent'], { failures: [blocked('new', 2)] })
+  for (const i of [1, 2]) {
+    play('fresh' + i, omit, [], { eligible: false, reason: 'effect unknown', failures: [{ ...busy, id: 'busy' + i, step: 1 }] })
+    play('original' + i, omit, ['ready'], { build: 'before', failures: [blocked('earlier' + i, 1)] })
+  }
+  expect(result().cases).toMatchObject([{ answer: 'broken', failed: 2, tried: 2, old: false }])
+})
+
+test.each([unavailableOrder, exit])('an accepted error may come in the control too, and another one there still counts, %#', failure => {
+  const { pair, play, interrupt, result } = accepting('sometimes', 'label', failure)
+  pair(1, ['sent'])
+  interrupt(play('skipped1', omit))
+  play('skipped2', omit, [], { eligible: false, reason: 'effect unknown', failures: [{ ...busy, id: 'other', status: 502, step: 1 }] })
+  expect(result().next).toEqual([original, original, original, original, original, control, control, control])
+  for (const i of [1, 2, 3, 4, 5]) play('original' + i, omit, ['ready'], { build: 'before' })
+  for (const i of [3, 4, 5]) play('skipped' + i, omit, ['ready'])
+  expect(result()).toMatchObject({ next: [record], cases: [{ answer: 'could not check', failed: 1, restsOn: ['other'] }] })
+})
+
+test.each([['the control', 'could not check'], ['the case itself', 'broken']] as const)(
+  'an exit that was accepted in the control and stops %s ends as %s', (where, answer) => {
+    const { run, pair, play, interrupt, result } = accepting('always', 'label', exit)
+    run.accepted![0]!.control = omit
+    if (where === 'the case itself') {
+      for (const i of [1, 2]) interrupt(pair(i, []))
+      expect(result()).toMatchObject({ next: [], cases: [{ answer, failed: 2, tried: 2 }] })
+      return
+    }
+    pair(1, ['sent'])
+    for (const i of [1, 2, 3, 4, 5]) interrupt(play('skipped' + i, omit))
+    expect(result()).toMatchObject({ next: [], cases: [{
+      answer, details: 'An accepted crash prevented this check.',
+      restsOn: ['n1-label', 'skipped1-busy', 'skipped2-busy', 'skipped3-busy', 'skipped4-busy', 'skipped5-busy'],
+    }] })
+  },
+)
 
 test('an alternative actor and a substitute step are separate controls', () => {
   for (const kind of ['as another person', 'with another step'] as const) {
@@ -752,7 +997,7 @@ test.each([omit, 'as another person'] as const)('a failed setup check identifies
   }] })
 })
 
-test.each(['interrupted', 'unavailable', 'error', 'unknown', 'crash', 'ambiguous'] as const)(
+test.each(['interrupted', 'unavailable', 'error', 'unknown', 'ambiguous'] as const)(
   'an invalid control cannot confirm the result or run indefinitely, %s', why => {
     const { pair, play, result } = example({ checks: [{ ...label, given: true }, count] })
     pair(1, ['sent', '6'], ['sent', '6'])
@@ -760,7 +1005,6 @@ test.each(['interrupted', 'unavailable', 'error', 'unknown', 'crash', 'ambiguous
     if (why === 'interrupted') trace.reason = 'stopped'
     if (why === 'error') trace.steps[0]!.result = { outcome: 'done', after: { path: '/error', status: 404 } }
     if (why === 'unknown') trace.steps[0]!.result = { outcome: 'unknown', because: 'The page closed.' }
-    if (why === 'crash') trace.failures = [{ id: 'exit', kind: 'exit', details: 'It ended.', lastLines: [] }]
     expect(result()).toMatchObject({ next: why === 'interrupted' ? [] : [record], cases: [{ answer: 'could not check' }] })
   },
 )
@@ -978,6 +1222,131 @@ const priorCrash = {
   run: '2', answer: 'broken', failing: hash, failed: 2, tried: 5, crash: true, crashTitle: '/order answered with status 503',
 } as const
 const inBackground = (id: string, place: string): Failure => ({ ...busy, id, place, background: { noRoute: false } })
+
+test('after an error in each control one that shows the difference is enough, and a new error there is broken', () => {
+  for (const code of [undefined, 502]) {
+    const { previous, now, then, result } = comparing()
+    previous.set('label', { ...priorCrash, failed: 2, tried: 2, crashedIn: omit })
+    expect(result()).toMatchObject({ next: [control], cases: [{ answer: 'could not check', details: 'The comparison is unfinished.' }] })
+    now(code ?? 'ready')
+    if (code) {
+      now(code)
+      then('ready', 'ready')
+    }
+    const { next, cases } = result()
+    expect(next).toEqual([])
+    expect(cases).toMatchObject([code ? { answer: 'broken', failed: 2, old: false } : { answer: 'works', control: omit, failed: 0 }])
+  }
+})
+
+test('a repaired control that shows no difference says so and leaves the saved build alone', () => {
+  const { previous, now, result } = comparing()
+  previous.set('label', { ...priorCrash, failed: 2, tried: 2, crashedIn: omit })
+  now('sent')
+  expect(result()).toMatchObject({ next: [record], cases: [{ answer: 'could not check', details: 'No passing check failed in the control.' }] })
+})
+
+test('an error that a good control has settled is not looked for again', () => {
+  const { previous, pair, play, result } = example({ checks: [label, count] })
+  previous.set('label', { ...priorCrash, answer: 'works', control: omit, failed: 2, tried: 2, crashedIn: omit })
+  previous.set('count', { run: '2', answer: 'works', control: omit })
+  pair(1, ['sent', '6'], ['sent', '6'])
+  expect(result()).toMatchObject({ next: [], cases: [{ check: 'label', answer: 'works' }, { check: 'count', answer: 'works' }] })
+  // Another check can still need the control, where both builds have an old error.
+  previous.delete('count')
+  expect(result().next).toEqual([control])
+  for (const build of ['after', 'before'] as const) for (const i of [1, 2]) {
+    play(build + i, omit, [], { build, eligible: false, reason: 'effect unknown', failures: [{ ...busy, id: build + i + '-busy', status: 502, step: 1 }] })
+  }
+  expect(result().cases).toMatchObject([
+    { check: 'label', answer: 'works' }, { check: 'count', answer: 'could not check' }, { check: undefined, answer: 'broken', old: true },
+  ])
+})
+
+test('a check that has proved itself before still waits for the control in which an error of its own came', () => {
+  const { previous, now, result } = comparing()
+  previous.set('label', { run: '2', answer: 'works', control: omit })
+  previous.set(crashId('label', status(503)), { ...priorCrash, failed: 2, crashedIn: omit, check: 'label' })
+  expect(result()).toMatchObject({ next: [control], cases: [{ check: 'label', answer: 'could not check' }] })
+  now('ready')
+  expect(result()).toMatchObject({ next: [], cases: [{ check: 'label', answer: 'works' }] })
+})
+
+test('an error in the control takes neither the place of a wrong value nor that of one from an earlier run', () => {
+  for (const wrong of [false, true]) {
+    const { previous, pair, play, result } = example({ checks: [label, count] })
+    previous.set(wrong ? 'count' : 'label', { run: '2', answer: 'broken', failing: hash, failed: 2, tried: 2 })
+    if (wrong) previous.set('label', { ...priorCrash, failed: 2, tried: 2, crashedIn: omit })
+    pair(1, [wrong ? 'held' : 'sent', '6'], ['sent', '6'])
+    if (wrong) pair(2, ['held', '6'], ['sent', '6'])
+    for (const i of [1, 2]) {
+      play('new' + i, omit, [], { eligible: false, reason: 'effect unknown', failures: [{ ...busy, id: 'busy' + i, step: 1 }] })
+      play('old' + i, omit, ['ready', '6'], { build: 'before' })
+    }
+    expect(result().cases).toMatchObject([
+      wrong ? { check: 'label', answer: 'broken', title: order.ifBroken } : { check: 'label', answer: 'could not check', failed: 0 },
+      { check: 'count' }, { check: undefined, answer: 'broken', restsOn: ['busy1', 'busy2'] },
+    ])
+  }
+})
+
+test('two known errors of the control keep their cases beside a new one in the same attempts', () => {
+  const { previous, play, then, result } = comparing()
+  const known = { ...priorCrash, failed: 2, tried: 2, crashedIn: omit } as const
+  const news = '/news answered with status 503'
+  previous.set('label', { ...known, crashTitle: '/map answered with status 503' })
+  previous.set(crashId('label', news), { ...known, crashTitle: news, check: 'label' })
+  for (const id of ['new1', 'new2']) {
+    const beside = (place: string) => ({ ...inBackground(id + place.slice(1), place), step: 1 })
+    play(id, omit, [], { eligible: false, reason: 'effect unknown', failures: [beside('/map'), beside('/news'), { ...busy, id, status: 502, step: 1 }] })
+  }
+  then('ready', 'ready')
+  expect(result().cases).toMatchObject([
+    { check: 'label', restsOn: ['new1map', 'new2map'] }, { check: undefined, restsOn: ['new1', 'new2'] },
+    { check: undefined, restsOn: ['new1news', 'new2news'] },
+  ])
+})
+
+test.each([hash, undefined])('an error that came once in five controls stays open after a good one and needs a case that shows it, %#', failing => {
+  const { previous, now, result } = comparing()
+  previous.set('label', { ...priorCrash, answer: 'could not check', failing, failed: 1, crashedIn: omit })
+  expect(result().next).toEqual([control])
+  now('ready')
+  expect(result()).toMatchObject({ next: [record], cases: [{
+    answer: 'could not check', failed: 0,
+    details: `“${status(503)}” came 1 of 5 times without the deciding step before this fix. One good replay does not show that this is gone.`,
+    remedy: `Record a case that reproduces “${status(503)}” five times on the failing build. So far it came only without the deciding step.`,
+  }] })
+})
+
+test.each([
+  [503, 'The control stopped before the result could be checked.'],
+  [502, `“${status(503)}” came 1 of 5 times without the deciding step before this fix. One good replay does not show that this is gone.`],
+])('an error that came once in five controls stays open unless it comes on both builds, as %s does now', (code, details) => {
+  const { previous, now, then, result } = comparing()
+  previous.set('label', { ...priorCrash, failed: 1, unconfirmed: true, crashedIn: omit })
+  now(code, code)
+  then(code, code)
+  expect(result()).toMatchObject({ next: [record], cases: [
+    { check: 'label', answer: 'could not check', failed: 0, details }, { check: undefined, answer: 'broken', old: true },
+  ] })
+})
+
+test('a repair tries the control five times if two errors took turns there', () => {
+  const { previous, now, then, result } = comparing()
+  const seen = { ...priorCrash, failed: 5, crashedIn: omit } as const
+  previous.set('label', { ...seen, seen: 3 })
+  previous.set(crashId('label', status(502)), { ...seen, seen: 2, crashTitle: status(502), check: 'label' })
+  expect(result().next).toEqual(Array.from({ length: 5 }, () => control))
+  now('ready', 'ready', 'ready', 'ready')
+  expect(result().next).toEqual([control])
+  now('ready')
+  expect(result()).toMatchObject({ next: [], cases: [{ answer: 'works', control: omit }] })
+  // Half a fix has left one of them.
+  now(502)
+  then('ready', 'ready', 'ready', 'ready', 'ready')
+  expect(result()).toMatchObject({ cases: [{ check: 'label', answer: 'could not check' }, { failed: 1, restsOn: ['after6-error'] }] })
+})
 
 test('five fresh controls reproduce the same occasional crash without needing a reading after it', () => {
   const { pair, previous, play, result, run } = example()

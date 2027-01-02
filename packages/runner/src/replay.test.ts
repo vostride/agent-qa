@@ -38,6 +38,7 @@ createServer(async (request, reply) => {
   }
   if (path === '/retry') return reply.writeHead(409).end('Already packed')
   if (path === '/rate' && changed) return reply.writeHead(503).end('Offline')
+  if (path === '/coat') return reply.writeHead(changed && !packed ? 502 : 200).end(String(packed))
   if (path === '/total') return reply.end('0')
   if (path === '/delivery') return reply.end(JSON.stringify(changed ? 'Pickup' : 'Courier'))
   if (path === '/traffic') return reply.writeHead(500).end()
@@ -661,6 +662,35 @@ test('a crash on a new option or before it is a regression, but on a renamed one
     { check: 'express', answer: 'could not check', reason: 'does not fit' },
     { check: 'rate', answer: 'broken', failed: 2, old: false },
   ])
+})
+
+test('an error that only the control meets is new, unless an option there has just got another name', { timeout: 120_000 }, async () => {
+  await using app = await parcels()
+  const coat = example('locked', {
+    ifBroken: 'The coat stays unpacked',
+    steps: [{ as, do: 'request', method: 'POST', path: '/pack', deciding: true }, { as, do: 'request', method: 'GET', path: '/coat', result: 'coat' }],
+    readings: { coat: { as, result: 'coat', field: 'body' } }, checks: [{ id: 'packed', reading: 'coat', equals: 'true', kind: 'boolean' }],
+  })
+  const compared = (id: keyof typeof promises, option: string) => example(id, {
+    ifBroken: 'The parcel goes by another way', steps: [open('/send'), { ...pack, deciding: undefined }],
+    control: { number: 2, step: { ...courier, do: 'choose', option } },
+    readings: { chosen: courier }, checks: [{ id, reading: 'chosen', equals: 'Van' }],
+  })
+  const { run, report } = await app.check({ cases: [coat, compared('delivery', 'Bike'), compared('express', 'Priority')] })
+  const title = '/coat answered with status 502'
+  expect(run.cases).toMatchObject([
+    { check: 'packed', answer: 'broken', title, failed: 2, tried: 2, old: false },
+    { check: 'delivery', answer: 'broken', title: 'The app stopped with exit code 1', failed: 2, old: false },
+    { check: 'express', answer: 'could not check', reason: 'does not fit' },
+  ])
+  const played = run.attempts.filter(t => t.check === 'packed').map(t => [t.purpose, t.build, t.steps.map(s => s.number)])
+  expect(played.slice(0, 2)).toEqual([['first', 'after', [1, 2]], ['before', 'before', [1, 2]]])
+  expect(played.slice(2).toSorted()).toEqual([
+    ['control', 'after', [2]], ['control', 'after', [2]], ['control', 'before', [2]], ['control', 'before', [2]],
+  ])
+  expect(report).toContain('Seen       2 of 2 times without the deciding step')
+  const { run: fixed } = await app.check({ earlier: 'runs/' + run.id, after: 'old', message: 'Open the coat again' })
+  expect(fixed.cases.find(c => c.check === 'packed')).toMatchObject({ answer: 'works', control: 'without the deciding step', previous: { crashTitle: title } })
 })
 
 test('a page that opened before and is refused now is broken, unless the old build refuses it too', async () => {

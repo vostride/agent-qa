@@ -1,5 +1,5 @@
 import { assess, type RecordedCase } from '@vostride/answers/attempts'
-import type { Recording, Step } from '@vostride/protocol/cases'
+import { stepsIn, type Recording, type Step } from '@vostride/protocol/cases'
 import type { Order, Run, StepResult, Trace } from '@vostride/protocol/facts'
 import { simultaneous, when } from '@vostride/protocol/timing'
 import { play } from './attempt.ts'
@@ -13,9 +13,10 @@ type Subject = RecordedCase & { signal: AbortSignal }
 const tabOf = (step: Step) => 'as' in step ? JSON.stringify([step.as, step.tab ?? 'main']) : undefined
 
 // The page that somebody had open when a step began.
-function pageBefore({ steps }: Trace, recording: Recording, number: number) {
-  const tab = tabOf(recording.steps[number - 1]!)
-  return steps.findLast(s => s.number < number && s.result.after && tabOf(recording.steps[s.number - 1]!) === tab)?.result.after!.path
+function pageBefore({ steps, control }: Trace, recording: Recording, number: number) {
+  const actions = stepsIn(recording, control)
+  const tab = tabOf(actions[number - 1]!)
+  return steps.findLast(s => s.number < number && s.result.after && tabOf(actions[s.number - 1]!) === tab)?.result.after!.path
 }
 
 // The assessor owns retries and controls. Each request, including repeated
@@ -24,18 +25,18 @@ async function trials(setup: Setup, saved: Evidence, subject: Subject, player: t
   const { signal, recording, expectation } = subject
   const { attempts, readings, accepted } = saved
   const optionKeys = new Map<StepResult, string[]>()
-  const chosen = new Map<number, Set<string>>()
+  const chosen = new Map<string, Set<string>>()
   const requested = new Map<string, Order>()
   for (;;) {
     const absentBefore = new Set(attempts.values().filter(trace => {
-      if (trace.purpose !== 'before' || !recording.checks.some(c => c.id === trace.check)) return false
-      const changed = attempts.find(t => t.purpose === 'first' && t.check === trace.check)
+      if (trace.build !== 'before' || trace.purpose === 'look' || !recording.checks.some(c => c.id === trace.check)) return false
+      const changed = attempts.find(t => t.build === 'after' && t.purpose !== 'look' && t.control === trace.control && t.check === trace.check)
       return trace.steps.some(({ number, result }) => {
         if (result.outcome !== 'not sent' || !result.absentUnder) return false
         // Only the page names the place of this control, so the new build must have had the same one open.
         if (result.absentUnder === result.after?.path && (!changed || pageBefore(changed, recording, number) !== result.absentUnder)) return false
         // Either the label or the submitted value can identify the same option after a rename.
-        const renamed = optionKeys.get(result)?.some(key => chosen.get(number)?.has(key))
+        const renamed = optionKeys.get(result)?.some(key => chosen.get(trace.control + ' ' + number)?.has(key))
         return !renamed || expectation.basis === 'current'
       })
     }).map(trace => trace.id))
@@ -51,11 +52,11 @@ async function trials(setup: Setup, saved: Evidence, subject: Subject, player: t
       const { trace } = result.value
       const order = batch[i]!.order
       if (order) requested.set(trace.id, order)
-      if (trace.purpose === 'first' || trace.purpose === 'again') {
+      if (trace.build === 'after') {
         for (const step of trace.steps) {
           const keys = optionKeys.get(step.result)
           if (!keys) continue
-          const matches = chosen.getOrInsertComputed(step.number, () => new Set())
+          const matches = chosen.getOrInsertComputed(trace.control + ' ' + step.number, () => new Set())
           for (const key of keys) matches.add(key)
         }
       }

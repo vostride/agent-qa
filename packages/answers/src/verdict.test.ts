@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import { crashId } from '@vostride/protocol/cases'
 import {
-  parseRun, Progress, type Case, type Failure, type Gap, type Reading, type Run, type SavedExpectation, type SecondLook,
+  parseRun, Progress, type Case, type Failure, type Gap, type Reading, type Run, type SavedExpectation, type SecondLook, type Trace,
 } from '@vostride/protocol/facts'
 import { assess } from './attempts.ts'
 import { decide, type Facts } from './verdict.ts'
@@ -167,6 +167,18 @@ test('reading only another field cannot add a trial to an old background error',
   const attempt = { id: 'date5', purpose: 'again' } as const
   f.attempts.push({ ...f.attempts[0]!, ...attempt, failures: [], readings: ['city5'] })
   f.readings.push({ ...f.readings[0]!, attempt, id: 'city5', check: 'address', field: ['city'], state: 'read', value: '"Oslo"' })
+  expect(saved(f).oldBugs).toMatchObject([{ failed: 2, tried: 2 }])
+})
+
+test('what a control shows is no further trial of an old background error', () => {
+  const f = withTraffic()
+  for (const r of f.readings) if (r.state === 'read') r.value = '"Tuesday"'
+  f.recordings[0]!.control = { as: { visitor: 'guest' } }
+  const first = f.attempts[0]!
+  f.attempts.push({
+    ...first, id: 'guest5', purpose: 'control', control: 'as another person', readings: [],
+    failures: [{ ...first.failures![0]!, id: 'map-guest5' }],
+  })
   expect(saved(f).oldBugs).toMatchObject([{ failed: 2, tried: 2 }])
 })
 
@@ -373,6 +385,81 @@ test('a single crash keeps an unpromised action open even when the other promise
   attempt.failures = [{ id: 'pipe', kind: 'worker', details: 'Disconnected.' }]
   f.cases[1].restsOn = ['pipe']
   expect(saved(f).answer).toBe('works')
+})
+
+// The case holds. Then somebody else tries the same, and the app may fail.
+function comparing() {
+  const f = checked()
+  const recording = { ...f.recordings[0]!, control: { as: { visitor: 'guest' } } }
+  f.recordings = [recording]
+  function compare(build: 'before' | 'after', answer?: 'exit' | 'no button' | number) {
+    const attempt = { id: 'guest' + f.attempts.length, purpose: 'control', control: 'as another person' } as const
+    const trace: Trace = { ...subject, ...attempt, build, steps: [{ number: 1, result: { outcome: 'done' } }], readings: [] }
+    f.attempts.push(trace)
+    if (answer) Object.assign(trace, { eligible: false, reason: 'effect unknown' })
+    if (answer === 'no button') {
+      trace.steps = [{ number: 1, result: { outcome: 'not sent', because: 'There is no button.' } }]
+    } else if (answer) {
+      const error = { id: attempt.id + '-error', step: 1, details: 'Bad gateway.' }
+      trace.failures = [answer === 'exit' ? { ...error, kind: 'exit', exitCode: 3, lastLines: [] }
+        : { ...error, kind: 'response', place: '/label', status: answer }]
+    } else {
+      trace.readings = ['read-' + attempt.id]
+      f.readings.push({
+        ...subject, id: trace.readings[0]!, attempt, build, state: 'read', person: 'guest', place: '/label', record: 'parcel', field: ['date'], value: 'null',
+      })
+    }
+  }
+  function assessed(absentBefore?: Set<string>) {
+    const { cases } = assess({ expectation: f.expectations[0]!, recording }, { ...f, builds, absentBefore })
+    f.cases.splice(0, 1, ...cases)
+    return saved(f)
+  }
+  return { f, compare, assessed }
+}
+
+test('an error in a control counts like one in the case, and no replacement can erase it', () => {
+  const { f, compare, assessed: result } = comparing()
+  add(f, 'works', { writtenBy: 'session' }, 'revised')
+  f.expectations.pop()
+  f.recordings[1]!.checks[0]!.replaces = 'date'
+  f.replacements = [{ expectation: 'label', check: 'revised', answer: 'whole', why: 'The revised check uses the printed copy.' }]
+  const [, revised] = f.cases
+  for (const status of [502, undefined, undefined, undefined, undefined]) {
+    compare('after', status)
+    compare('before')
+  }
+  expect(result()).toMatchObject({
+    answer: 'could not check', cases: [{ check: 'date', failed: 1, tried: 5 }, { check: 'revised', answer: 'works' }],
+    gaps: [{ details: '“/label answered with status 502” came 1 of 5 times as another person.' }],
+  })
+  f.attempts.pop()
+  f.readings.pop()
+  f.attempts.pop()
+  f.readings.pop()
+  compare('after', 502)
+  compare('before')
+  expect(result()).toMatchObject({ answer: 'broken', cases: [{ check: 'date', title: '/label answered with status 502', failed: 2, tried: 5 }, revised] })
+  // The ordinary attempt on the old build is another comparison.
+  f.cases[0]!.before = ['read-date2']
+  expect(() => saved(f)).toThrow('wrong side of the comparison')
+})
+
+test('an error in a control counts too if only the change has added what it does', () => {
+  const { f, compare, assessed } = comparing()
+  for (const build of ['after', 'before', 'after', 'before'] as const) compare(build, build === 'after' ? 502 : 'no button')
+  const absent = new Set(f.attempts.filter(t => t.control && t.build === 'before').map(t => t.id))
+  expect(assessed(absent)).toMatchObject({ answer: 'broken', cases: [{ failed: 2, old: false, before: [] }] })
+})
+
+test('an exit that was accepted in a control leaves only its own case out', () => {
+  const { f, compare, assessed } = comparing()
+  const title = 'The app stopped with exit code 3'
+  f.decisions = [{ title, words: 'Guests get a page of their own.' }]
+  f.accepted = [{ ...subject, title, crash: 'always', control: 'as another person' }]
+  for (let i = 0; i < 5; i++) compare('after', 'exit')
+  add(f, 'works', { id: 'draft' }, 'draftDate')
+  expect(assessed()).toMatchObject({ answer: 'works', cases: [{ check: 'draftDate' }] })
 })
 
 test.each(['before', 'after'] as const)('a crash %s an update on an unpromised action', when => {
@@ -779,10 +866,13 @@ test.each([
   expect(decide({ ...f, recordings: f.recordings.toReversed() })).toEqual(decide(f))
 })
 
-test('evidence of the original build alone cannot clear the independent review', () => {
-  const f = checked()
-  f.coverage!.covered![0]!.restsOn = f.cases[0]!.before!
-  expect(saved(f)).toMatchObject({ answer: 'could not check', gaps: [{ reason: 'no last look' }] })
+test('evidence of the original build or a control alone cannot clear the independent review', () => {
+  const { f, compare, assessed } = comparing()
+  compare('after')
+  for (const cited of [f.cases[0]!.before!, f.attempts.at(-1)!.readings]) {
+    f.coverage!.covered![0]!.restsOn = cited
+    expect(assessed()).toMatchObject({ answer: 'could not check', gaps: [{ reason: 'no last look' }] })
+  }
 })
 
 test('an app crash followed by a worker failure does not reproduce the crash', () => {

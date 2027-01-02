@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { Answer, Build, Control, Id, Input, Lookup, Probe, Stop } from './base.ts'
 import { crashId, Decision, effectId, Example, parseData, Proposal, Recording, Source, Step } from './cases.ts'
-import { crashAccepted, crashCheck, crashed, crashedBefore, savedCrashTitle } from './crashes.ts'
+import { crashAccepted, crashCheck, crashControl, crashed, crashedBefore, savedCrashTitle } from './crashes.ts'
 import { Name } from './extension.ts'
 import { JsonValue } from './json.ts'
 import { checkReferences } from './references.ts'
@@ -194,6 +194,8 @@ const previous = z.strictObject({
   confirmation: SecondLook.options[0].extend({ run: runId, readings: z.array(Reading).nonempty() }).optional(),
   crash: z.literal(true).optional(),
   crashTitle: text.optional(),
+  // The control in which this crash came. Playing the case alone never showed it.
+  crashedIn: Control.optional(),
   seen: index.optional(),
   // How the same check has shown before that it can fail.
   control: Control.optional(),
@@ -293,7 +295,9 @@ const run = z.strictObject({
   title: text, message: z.string(), request: z.string().optional(),
   earlier: z.string().regex(/^runs\/[1-9]\d*$/).optional(), fix: z.string().optional(),
   messages: z.array(z.strictObject({ run: runId, from: z.enum(['message', 'fix']), words: z.string() })).optional(),
-  accepted: z.array(z.strictObject({ ...subject, title: text, crash: z.enum(['always', 'sometimes']).optional() })).optional(),
+  accepted: z.array(z.strictObject({
+    ...subject, title: text, crash: z.enum(['always', 'sometimes']).optional(), control: Control.optional(),
+  })).optional(),
   decisions: z.array(Decision), builds, image: z.string().regex(/^sha256:[a-f0-9]{64}$/), seed: Seed.optional(),
   // What each service had saved after the very first start, by the name of its extension.
   seeds: z.record(Name, z.strictObject({ path: text, hash })).optional(),
@@ -314,7 +318,7 @@ export const Run = run.superRefine(checkReferences)
 export function citedFailure(run: Pick<Run, 'attempts'>, item: Case) {
   if (!item.failed) return
   for (const id of item.restsOn.slice(0, item.failed)) {
-    const trace = run.attempts.find(t => (t.purpose === 'first' || t.purpose === 'again') &&
+    const trace = run.attempts.find(t => t.build === 'after' && t.purpose !== 'look' &&
       (t.readings.includes(id) || t.stop?.id === id || t.failures?.some(f => f.id === id) || t.commands?.some(c => c.id === id)))
     if (trace) return { id, trace, order: releaseOrder(trace) }
   }
@@ -375,10 +379,10 @@ export function acceptedValues({ accepted }: Pick<Run, 'accepted'>) {
 }
 
 // A crash that never was confirmed no longer counts if the old build shows it too,
-// unless the change promised to end it.
+// unless the change promised to end it. No promise is about a control.
 function closed(run: Run, item: Case) {
-  return item.answer !== 'broken' && !knownFailure(item.previous) && run.expectations.find(e => e.id === item.expectation)!.basis !== 'current' &&
-    crashedBefore(run, item)
+  return item.answer !== 'broken' && !knownFailure(item.previous) && crashedBefore(run, item) &&
+    (!!crashControl(run, item) || run.expectations.find(e => e.id === item.expectation)!.basis !== 'current')
 }
 
 // Each error of a recording has a history of its own, whether it stood in for a check or had its own case.
@@ -397,9 +401,10 @@ export function casesByCheck(run: Run, accepted = run.accepted) {
       if (id) crashes.set(id, item)
     }
   }
-  // Once a crash has a case of its own, the check that it had stood in for lets go of it.
+  // Once a crash has a case of its own or is an old bug, the check that it had stood in for lets go of it.
+  const own = new Set(Iterator.concat(crashes.keys(), run.oldBugs.map(item => crashIdOf(run, item))))
   for (const [check, item] of checks) {
-    if (crashes.has(crashIdOf(run, item, check) ?? '')) checks.delete(check)
+    if (own.has(crashIdOf(run, item, check) ?? '')) checks.delete(check)
   }
   const listed = new Set(checks.keys())
   // Drop only the accepted crash, whether it had its own case or stood in for a check.
@@ -458,6 +463,7 @@ export function parseRun(text: string, earlier?: Run): Run {
       if (!source || source.expectation !== item.expectation || !previous ||
         previous.run !== earlier.id || previous.answer !== source.answer ||
         (previous.crashTitle && previous.crashTitle !== savedCrashTitle(earlier, source, build)) ||
+        (previous.crashTitle && !previous.inherited && previous.crashedIn !== crashControl(earlier, source, build)) ||
         (previous.control && previous.control !== (source.control ?? source.previous?.control))) {
         ctx.addIssue({ code: 'custom', path: ['cases', i, 'previous'], message: 'Expected the same check from the preceding run' })
       } else if ((item.answer !== 'broken' && item.failing?.hash !== hash) ||

@@ -3,13 +3,13 @@ import type { Attempt, Build, Stop } from './base.ts'
 import {
   checksIn, effectId, ofExtension, onPage, readingKey, readingKeys, readingStep, Recording, stepsIn, type Check, type Step, when,
 } from './cases.ts'
-import { crashCheck, crashed, matchesCrash, titleOf } from './crashes.ts'
+import { crashCheck, crashControl, crashed, matchesCrash, titleOf } from './crashes.ts'
 import type { Case, Reading, Run, SavedSource, Scan, Trace } from './facts.ts'
 import { readingsFor, witnessedPairs } from './measurements.ts'
 import { intermittentCrash } from './occasional.ts'
 import { samePage, scans } from './scans.ts'
 import {
-  bothOrders, controlCount, missedTiming, needsOrder, omittedStep, releaseOrder, simultaneous, timingProblem, traceProblem, twoPeople,
+  bothOrders, controlCount, missedTiming, needsOrder, omittedStep, releaseOrder, simultaneous, timingProblem, traceProblem, twoPeopleIn, updateIn,
 } from './timing.ts'
 
 type Path = (string | number)[]
@@ -43,8 +43,8 @@ function observedOn(run: Run, id: string) {
 type Accepted = NonNullable<Run['accepted']>[number]
 
 // The same check can show a wrong value and several different crashes. One that came only sometimes
-// and now comes every time needs another decision.
-const finding = ({ check, title, crash }: Accepted) => JSON.stringify([check, crash && [crash, title]])
+// and now comes every time needs another decision, and so does one that only a control had shown.
+const finding = ({ check, title, crash, control }: Accepted) => JSON.stringify([check, crash && [crash, title, control]])
 
 // A second reader can recognise an accepted bug in another case, but a crash alone cannot explain a wrong value.
 export function valueDecision({ decisions, accepted }: Pick<Run, 'decisions' | 'accepted'>, title?: string) {
@@ -63,7 +63,10 @@ export function decisionChecks(run: Run, title: string) {
     const check = crash ? crashCheck(run, item) : item.check
     if (!check) return []
     const entry: Accepted = { expectation: item.expectation, check, title }
-    if (crash) entry.crash = item.failed < item.tried ? 'sometimes' : 'always'
+    if (crash) {
+      entry.crash = item.failed < item.tried ? 'sometimes' : 'always'
+      entry.control = crashControl(run, item)
+    }
     if (accepted.has(finding(entry))) return []
     found.push(entry)
   }
@@ -231,7 +234,7 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
     if (issue) fail([...path, 'steps', issue.index], issue.message)
     if (missedTiming(actions, trace)) missed.add(trace.id)
     // An attempt with an update begins on the old build.
-    const update = (recording?.steps.findIndex(s => s.do === 'update') ?? -1) + 1
+    const update = recording ? updateIn(recording, trace.control) : 0
     if (trace.stop) {
       const { id, build, cause } = trace.stop
       const begins = update ? 'before' : trace.build
@@ -359,7 +362,6 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
     evidence.set(r.id, { trace, kind: 'reading', reading: r, kept: r.kept })
   }
 
-  const fresh = ({ trace }: Evidence) => trace.purpose === 'first' || trace.purpose === 'again'
   const compared = ({ trace, reading }: Evidence) => !!reading && !unfinished.has(trace.id) && !missed.has(trace.id) && trace.eligible !== false
   // A visit has no expectation of its own, but a reading in it can have one.
   const expectationOf = ({ trace, reading }: Evidence) => reading?.expectation ?? trace.expectation
@@ -508,15 +510,20 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
     }
     const first = evidence.get(item.restsOn[0] ?? '')
     const recording = entry ? entry.recording : first && recordingOf(first.trace)
+    // An error in a control is judged by that control on both builds, never by the attempts that passed.
+    const kind = item.failed && first?.kind === 'crash' ? first.trace.control : undefined
+    const played = (build: Build) => (t: Trace) => t.build === build && t.purpose !== 'look' && t.control === kind && recordingOf(t) === recording
+    const fresh = played('after')
+    const original = played('before')
     const timed = recording?.steps.some(when)
     const prior = previous?.check ? checks.get(previous.check)?.recording : recording
-    if (previous?.order && (!previous.failed || !previous.inherited && (!prior || !twoPeople(prior.steps)))) {
+    if (previous?.order && (!previous.failed || !previous.inherited && (!prior || !twoPeopleIn(prior, previous.crashedIn)))) {
       fail([...path, 'previous', 'order'], 'Only a failure involving two people can have a release order')
     }
     for (const [i, next] of (item.next ?? []).entries()) {
       if (!('order' in next) || !next.order) continue
-      const kind = 'control' in next ? next.control : undefined
-      if (!recording || !twoPeople(stepsIn(recording, kind), omittedStep(recording.steps, kind))) {
+      const control = 'control' in next ? next.control : undefined
+      if (!recording || !twoPeopleIn(recording, control)) {
         fail([...path, 'next', i, 'order'], 'Only two people can have a release order')
       }
     }
@@ -527,8 +534,7 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
     }
     if (answer === 'broken') {
       // The old build may lack the control that a new ability needs, and then its attempt ends without a reading.
-      const absent = run.attempts.some(t => t.purpose === 'before' && t.expectation === item.expectation &&
-        recordingOf(t) === recording && t.steps.some(s => s.result.outcome === 'not sent'))
+      const absent = run.attempts.some(t => original(t) && t.steps.some(s => s.result.outcome === 'not sent'))
       if (!item.before?.length && !absent) fail([...path, 'before'], 'Missing the old build comparison')
       // Only what a page has shown can have a picture.
       const shown = item.restsOn.map(id => evidence.get(id)?.reading).some(r => r && !isEmpty(r))
@@ -595,15 +601,17 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
         const effective = reading && entry && checksIn(entry.recording, trace.control).find(c => c.id === check)
         const measured = effective && entry && entry.check.or ? readingsFor(entry.recording, effective, trace, byId) : undefined
         if (trace.control === item.control) foundControl = true
-        if ((expectationOf(found) ?? item.expectation) !== item.expectation || (reading?.check && check && reading.check !== check)) {
+        const baseline = original(trace)
+        // Without the step that the check reads, another check has to show that the old build got through its control.
+        if ((expectationOf(found) ?? item.expectation) !== item.expectation ||
+          (reading?.check && check && reading.check !== check && !(kind && baseline))) {
           fail(at, 'Evidence belongs to another case or check')
         }
-        const baseline = trace.purpose === 'before'
         if (side === 'before' ? !baseline : baseline && complete) fail(at, 'Evidence is on the wrong side of the comparison')
         if (trace.build === 'failing' && trace.failing !== failing?.hash) fail(at, 'Wrong failing build for this case')
         const failure = timed && side === 'restsOn' && j < (item.failed ?? 0)
         if (failure) {
-          if (!fresh(found) || recordingOf(trace) !== recording || found.kind !== 'crash' && found.kind !== 'command' &&
+          if (!fresh(trace) || found.kind !== 'crash' && found.kind !== 'command' &&
             (!compared(found) || reading?.check !== check || inconclusive(reading) || missingPair(trace))) {
             fail(at, 'Expected a fresh failure of this timed check')
           }
@@ -629,7 +637,7 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
           if (replayed(trace) && inconclusive(reading)) fail(at, 'This reading was inconclusive')
           unique(used, trace.id, at)
         }
-        if (fresh(found)) {
+        if (fresh(trace)) {
           trials++
           if (timed && answer === 'works') passes.push(trace)
         } else if (complete) continue
@@ -663,16 +671,17 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
     if ((complete || timed) && item.tried !== undefined) {
       const byCrash = first?.kind === 'crash'
       const effect = check ?? (byCrash ? recording?.checks.find(c => !c.given)?.id : undefined)
-      const tries = evidence.values().filter(e => {
-        if (!fresh(e) || recordingOf(e.trace) !== recording) return false
+      // A control only has to get past the step that failed, whatever it can still read after it.
+      const tries = kind ? run.attempts.filter(fresh) : evidence.values().filter(e => {
+        if (!fresh(e.trace)) return false
         if (e.kind === 'crash') return !timed || byCrash
         if (e.kind === 'command') return !timed || !byCrash
         if (!compared(e) || effect && e.reading?.check !== effect) return false
         // Ambiguous matches show the app answered only if every search finished.
         if (byCrash) return !unread(e.reading) && !missingPair(e.trace, effect)
         return !missingPair(e.trace) && (!timed || !inconclusive(e.reading))
-      })
-      if (complete && item.tried < trials || item.tried > new Set(tries.map(e => e.trace.id)).size ||
+      }).map(e => e.trace)
+      if (complete && item.tried < trials || item.tried > new Set(tries.map(t => t.id)).size ||
         timed && (item.tried > 5 || answer === 'works' && item.tried !== trials)) {
         fail([...path, 'tried'], 'The number of trials does not match the recorded attempts')
       }

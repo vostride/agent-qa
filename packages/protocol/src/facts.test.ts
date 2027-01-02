@@ -377,6 +377,91 @@ test('a crash that the old build has too is an old bug, and a repaired one works
   rejects(repaired, 'cases[0].restsOn[0]')
 })
 
+// The case holds, and its control stops with an error on the new build alone.
+function stoppedControl(): Run {
+  const run = replay()
+  const control = { purpose: 'control', control: 'without the deciding step' } as const
+  run.attempts.length = run.readings.length = 2
+  run.files.length = 6
+  const [, passing] = run.readings
+  if (passing!.state === 'read') passing!.value = '["Blue","Violet"]'
+  for (const build of ['after', 'before', 'after', 'before'] as const) {
+    const id = 'control' + run.attempts.length
+    const opened = { number: 1, result: { outcome: 'done' as const } }
+    if (build === 'after') {
+      run.attempts.push({
+        ...control, id, build, expectation, steps: [opened], readings: [], eligible: false, reason: 'effect unknown',
+        failures: [{ id: id + '-error', step: 1, kind: 'response', status: 502, place: '/studio', details: 'Bad gateway' }],
+      })
+      continue
+    }
+    run.attempts.push({ ...control, id, build, expectation, steps: [opened, { number: 3, result: { outcome: 'done', made: { job: '8' } } }], readings: [id + '-sheet'] })
+    run.readings.push({
+      ...promise, id: id + '-sheet', attempt: { ...control, id }, build, state: 'read', value: '["Blue"]', person: 'Rae',
+      place: '/studio', record: 'Print 8', field: ['Ink'], kept: ['sheet.csv'],
+    })
+    run.files.push({ path: 'files/' + id + '/sheet.csv', hash: hash('5') })
+  }
+  run.cases = [{
+    ...promise, answer: 'broken', title: '/studio answered with status 502', failed: 2, tried: 2, old: false,
+    restsOn: ['control2-error', 'control4-error'], before: ['control3-sheet', 'control5-sheet'], failing: { ...run.builds.after },
+  }]
+  return run
+}
+
+test('an error in a control is compared with the same control on the old build', () => {
+  const run = stoppedControl()
+  roundTrip(run)
+  const [bug] = run.cases
+  // Without the step that the check reads, another check shows that the old build got to the end.
+  for (const reading of run.readings) if (reading.attempt.purpose === 'control') reading.check = 'other'
+  run.recordings[0]!.checks.push({ id: 'other', reading: 'sheet', says: 'Blue' })
+  roundTrip(run)
+  bug!.tried = 3
+  rejects(run, 'cases[0].tried')
+  bug!.tried = 2
+  bug!.before = ['sheet0', 'control5-sheet']
+  rejects(run, 'cases[0].before[0]')
+  bug!.before = []
+  rejects(run, 'cases[0].before')
+  bug!.before = ['control3-sheet', 'control5-sheet']
+  // The same error in the case itself belongs to another series.
+  const second = run.attempts[4]!
+  Object.assign(second, { purpose: 'again', control: undefined })
+  rejects(run, 'cases[0].restsOn')
+})
+
+test('a control that leaves the update out never gets to the new build', () => {
+  const run = stoppedControl()
+  for (const { failures, steps } of run.attempts) if (failures) {
+    steps.push({ number: 3, result: { outcome: 'unknown', because: 'The page did not answer.' } })
+    failures[0]!.step = 3
+  }
+  roundTrip(run)
+  run.recordings[0]!.steps[1] = { do: 'update', deciding: true }
+  rejects(run, 'cases[0].restsOn[0]')
+})
+
+test('a repair has to know in which control an error came', () => {
+  const crashed = stoppedControl()
+  const run = replay()
+  Object.assign(run, { id: '13', earlier: 'runs/12', answer: 'could not check' })
+  run.builds.after.hash = hash('c')
+  const previous = {
+    run: '12', answer: 'broken', crash: true, crashTitle: '/studio answered with status 502', failed: 2, tried: 2, failing: hash('b'),
+    crashedIn: 'without the deciding step',
+  } as const
+  const open = {
+    ...promise, answer: 'could not check', reason: 'not settled', details: 'It has not run.', restsOn: [], failing: { hash: hash('b'), folder: 'builds/failing/' + hash('b') },
+  } as const
+  run.cases = [{ ...open, restsOn: [], previous }]
+  roundTrip(run, crashed)
+  for (const crashedIn of [undefined, 'as another person'] as const) {
+    run.cases = [{ ...open, restsOn: [], previous: { ...previous, crashedIn } }]
+    expect(() => parseRun(JSON.stringify(run), crashed)).toThrow(/previous/)
+  }
+})
+
 test('an app that cannot start after an update counts, trouble around it does not', () => {
   const run = replay()
   run.recordings[0]!.steps.push({ do: 'update' })

@@ -1,3 +1,4 @@
+import type { Control } from './base.ts'
 import type { Case, Failure, Run, Snapshot, Trace } from './facts.ts'
 import { withoutTime } from './worker.ts'
 
@@ -41,6 +42,13 @@ export function savedCrashTitle(run: Pick<Run, 'readings' | 'attempts'>, item: C
   return crashed(run, item) ? titleOf(run, item.restsOn[0]!) : undefined
 }
 
+// The control in which an error came if the case itself never showed it, now or in an earlier run.
+export function crashControl(run: Pick<Run, 'readings' | 'attempts'>, item: Case, build?: Snapshot) {
+  if (!item.failed || build?.folder.startsWith('builds/failing/')) return item.previous?.crashedIn
+  const id = item.restsOn[0]
+  return crashed(run, item) ? run.attempts.find(t => t.stop?.id === id || t.failures?.some(f => f.id === id))?.control : undefined
+}
+
 // A crash beside a wrong value has a case of its own, without a check. Its attempt or its
 // history identifies the recording, even when several recordings test the same expectation.
 export function crashCheck(run: Pick<Run, 'attempts' | 'recordings'>, item: Case) {
@@ -54,12 +62,14 @@ export function crashCheck(run: Pick<Run, 'attempts' | 'recordings'>, item: Case
 
 // An accepted error at an address can come now and then in every case. If the app stops in another case,
 // nobody can tell whether it is for the same reason, so that is accepted only where it was seen.
-export function acceptedCrashes({ accepted }: Pick<Run, 'accepted'>, check: string | undefined) {
+// What a case shows can also come in its control. What only the control has shown says nothing about the case.
+export function acceptedCrashes({ accepted }: Pick<Run, 'accepted'>, check: string | undefined, control?: Control) {
   const titles = new Map<string, 'always' | 'sometimes'>()
-  for (const { crash, title, check: seen } of accepted ?? []) {
+  for (const { crash, title, check: seen, control: kind } of accepted ?? []) {
     if (!crash) continue
-    if (seen === check && crash === 'always') titles.set(title, crash)
-    else if (seen === check || title.includes('/')) titles.getOrInsert(title, 'sometimes')
+    const here = seen === check && (!kind || kind === control)
+    if (here && crash === 'always') titles.set(title, crash)
+    else if (here || title.includes('/')) titles.getOrInsert(title, 'sometimes')
   }
   return titles
 }
@@ -70,7 +80,7 @@ export function crashAccepted(run: Pick<Run, 'readings' | 'attempts' | 'accepted
   const crash = fresh ? item : !item.failed && item.previous?.crash ? item.previous : undefined
   if (!crash) return false
   const title = fresh ? titleOf(run, item.restsOn[0]!) : item.previous!.crashTitle ?? ''
-  const accepted = acceptedCrashes(run, check).get(title)
+  const accepted = acceptedCrashes(run, check, crashControl(run, item)).get(title)
   return accepted === 'always' || (accepted === 'sometimes' && crash.failed! < crash.tried!)
 }
 

@@ -8,6 +8,7 @@ import { crashId, type Asked, type Recording } from '@vostride/protocol/cases'
 import { parseRun, type Case, type Next, type Reading, type Run, type SavedExpectation, type Trace } from '@vostride/protocol/facts'
 import { openFailure } from '@vostride/protocol/occasional'
 import { Job, type Remaining } from '@vostride/protocol/session'
+import { omittedStep } from '@vostride/protocol/timing'
 import { bugs } from './extensions/bugs.ts'
 import { brief, keepHistory, replaySaved, restore, type Replay, type Restored } from './repairs.ts'
 import { render } from './report.ts'
@@ -74,10 +75,10 @@ function done(steps: number): Trace['steps'] {
   return Array.from({ length: steps }, (_, i) => ({ number: i + 1, result: { outcome: 'done' } }))
 }
 
-function observe(run: Run, recording: Recording, check: string, purpose: Trace['purpose'], value: unknown, failing?: string) {
+function observe(run: Run, recording: Recording, check: string, purpose: Trace['purpose'], value: unknown,
+  { build = purpose === 'before' ? 'before' : 'after', control, failing }: Partial<Trace> = {}) {
   const id = 'r' + run.readings.length
-  const attempt = { id: 'a' + id, purpose, ...(failing && { control: 'on the failing build' as const }) }
-  const build = failing ? 'failing' : purpose === 'before' ? 'before' : 'after'
+  const attempt = { id: 'a' + id, purpose, ...(control && { control }) }
   const { expectation } = recording
   const reading: Reading = {
     id, attempt, expectation, check, build, person: 'visitor', place: '/lamps', record: '', field: ['body'],
@@ -87,7 +88,7 @@ function observe(run: Run, recording: Recording, check: string, purpose: Trace['
   run.readings.push(reading)
   run.attempts.push({
     ...attempt, build, expectation, check, failing, readings: [id],
-    steps: purpose === 'look' ? [] : done(recording.steps.length),
+    steps: purpose === 'look' ? [] : done(recording.steps.length).filter(s => s.number !== omittedStep(recording.steps, control)),
   })
   return id
 }
@@ -488,7 +489,7 @@ test('a stop keeps the intermittent failure, the unmeasured promise and the miss
     for (const attempt of assess(input, last).next) {
       if ('purpose' in attempt && attempt.purpose === 'control' && attempt.failing) {
         controls.push(attempt.failing)
-        observe(last, input.recording, 'deck', 'control', controls.length === 5, attempt.failing)
+        observe(last, input.recording, 'deck', 'control', controls.length === 5, attempt)
       }
     }
     return assess(input, last).cases
@@ -541,7 +542,7 @@ test.each(['the same step', 'different steps'])('one crash on both builds at %s 
     play(last, recording, true)
     for (const trial of assess(input, last).next) {
       if ('purpose' in trial && trial.purpose === 'control' && trial.failing) {
-        observe(last, recording, 'porch', 'control', trial.failing !== hash, trial.failing)
+        observe(last, recording, 'porch', 'control', trial.failing !== hash, trial)
       }
     }
     return assess(input, last).cases
@@ -598,7 +599,7 @@ test.each(['stopped', 'broken', 'passing'])('one failure in five needs five cont
     for (const trial of assess(input, current).next) {
       if ('purpose' in trial && trial.purpose === 'control' && trial.failing) {
         controls.push(trial.failing)
-        observe(current, input.recording, 'desk', 'control', false, trial.failing)
+        observe(current, input.recording, 'desk', 'control', false, trial)
       }
     }
     return assess(input, current).cases
@@ -656,7 +657,7 @@ test.each(['read', 'not read'])('a single crash survives a blocked replay when t
 
 // What the checks of a recording show in one attempt. Those without a value of their own hold.
 // A stuck attempt can't take its first step. An address answers with 503.
-type Answer = boolean | 'dimmed' | 'stuck' | 'exit' | boolean[] | 502 | 503 | `/${string}`
+type Answer = boolean | 'dimmed' | 'stuck' | 'exit' | 'down' | boolean[] | 502 | 503 | `/${string}`
 const both: Answer[] = [false, 503, 503, false, false]
 const crashes: Answer[] = [503, true, 503, true, true]
 const outage = { title: '/lamps/porch answered with status 503', words: 'It restarts at noon.' }
@@ -687,8 +688,8 @@ function repairs(
 ) {
   const builds = new Map<string, Iterator<Answer>>()
   let earlier: Run | undefined
-  return async (answers: Answer[], { old = [true], decisions, reader, corrections = [], review = 'whole' }: {
-    old?: Answer[], decisions?: Asked['decisions'], reader?: 'real' | 'explained', corrections?: Recording[],
+  return async (answers: Answer[], { old = [true], omitted = [false], omittedBefore = [false], decisions, reader, corrections = [], review = 'whole' }: {
+    old?: Answer[], omitted?: Answer[], omittedBefore?: Answer[], decisions?: Asked['decisions'], reader?: 'real' | 'explained', corrections?: Recording[],
     review?: 'whole' | 'less' | 'missing',
   } = {}) => {
     await writeFile(join(app.after, 'app.js'), 'build ' + builds.size + '\n')
@@ -697,6 +698,8 @@ function repairs(
     // The history of a correction looks up in the saved run what a second reader has said.
     const run: Run = Object.assign(restored.saved, { ...result(store), ...restored.saved })
     const original = inTurn(old)
+    // Without the deciding step the lamp stays off.
+    const skipping = { before: inTurn(omittedBefore), after: inTurn(omitted) }
     builds.set(store.builds.after.hash, inTurn(answers))
     async function replay(input: Parameters<typeof assess>[0]) {
       if (!answers.length) throw new Error('The browser closed.')
@@ -709,17 +712,27 @@ function repairs(
         if (!trials.length) return cases
         for (const { purpose, build, ...trial } of trials) {
           const failing = 'failing' in trial ? trial.failing : undefined
-          const answer = (build === 'before' ? original : builds.get(failing ?? store.builds.after.hash)!).next().value as Answer
+          const source = 'control' in trial && build !== 'failing' ? skipping[build]
+            : build === 'before' ? original : builds.get(failing ?? store.builds.after.hash)!
+          const answer = source.next().value as Answer
           const place = typeof answer === 'string' && answer.startsWith('/') ? answer : undefined
           if (answer === 'stuck') {
             const details = 'That lamp is already on.'
             run.attempts.push({
               ...trial, id: answer + run.attempts.length, purpose, build, expectation, check, readings: [], eligible: false,
-              steps: [{ number: 1, result: { outcome: 'not sent', because: details } }], reason: 'does not fit', details,
+              steps: [{ number: 'control' in trial && omittedStep(recording.steps, trial.control) === 1 ? 2 : 1, result: { outcome: 'not sent', because: details } }],
+              reason: 'does not fit', details,
+            })
+          } else if (answer === 'down') {
+            const id = answer + run.attempts.length
+            const attempt = { id, purpose, ...('control' in trial && { control: trial.control }) }
+            run.attempts.push({
+              ...trial, id, purpose, build, expectation, check, readings: [], steps: [], eligible: false, reason: 'does not start', details: 'The app ended.',
+              stop: { id: id + '-stop', attempt, build, stage: 'start', cause: 'app', command: ['node', 'app.js'], lastLines: [] },
             })
           } else if (typeof answer !== 'number' && answer !== 'exit' && !place) {
             const [value, ...others] = [answer].flat()
-            observe(run, recording, check, purpose, value, failing)
+            observe(run, recording, check, purpose, value, { build, ...trial })
             const reading = run.readings.at(-1)!
             for (const [i, { id }] of recording.checks.slice(1).entries()) {
               const other = { ...reading, id: reading.id + id, check: id, value: JSON.stringify(others[i] ?? true) } as Reading
@@ -731,6 +744,7 @@ function repairs(
             const error = { id: id + '-error', details: 'Unavailable.' }
             run.attempts.push({
               ...trial, id, purpose, build, expectation, check, steps: [], readings: [],
+              eligible: false, reason: 'effect unknown', details: error.details,
               failures: [answer === 'exit' ? { ...error, kind: 'exit', exitCode: 1, lastLines: [] }
                 : { ...error, kind: 'response', status: place ? 503 : answer as number, place: place ?? '/lamps/porch' }],
             })
@@ -1398,6 +1412,168 @@ test('each of two errors stays open until a case of its own reproduces it', asyn
   const fixed = await check([true], { corrections: [afterRooms(crashId('porch', gateway.title))] })
   expect(fixed.answer).toBe('works')
   expect((await check([true])).answer).toBe('works')
+})
+
+// Turns the lamp on first, so a passing case is tried once more without that step.
+function turnedOn(): Recording {
+  const recording = lamp('porch')
+  recording.steps.unshift({ as: 'visitor', do: 'request', method: 'POST', path: '/lamps/porch', deciding: true })
+  return recording
+}
+
+test('an error that came once in the control stays open until a case of its own reproduces it', async () => {
+  await using app = await panel()
+  const check = repairs(app, [turnedOn()])
+  const first = await check([true, ...controls(503), ...controls(503)], { omitted: [503, false, false, false, false] })
+  expect(first).toMatchObject({ answer: 'could not check', cases: [{ check: 'porch', failed: 1, tried: 5 }] })
+  expect(render(first)).toContain(`“${outage.title}” came 1 of 5 times without the deciding step.`)
+  const open = await check([true])
+  expect(open).toMatchObject({ answer: 'could not check', cases: [{ previous: { crashedIn: 'without the deciding step', failed: 1 } }] })
+  expect(open.attempts.some(t => t.build === 'failing')).toBe(false)
+  expect(render(open)).toContain(`“${outage.title}” came 1 of 5 times without the deciding step before this fix. One good replay does not show`)
+  expect((await check([true], { corrections: [afterRooms('porch')], review: 'less' })).answer).toBe('could not check')
+  const fixed = await check([true], { corrections: [afterRooms('porch')] })
+  expect(fixed).toMatchObject({ answer: 'works', cases: [{ check: 'c1' }, { check: 'c2', control: 'on the failing build' }] })
+  expect((await check([true])).answer).toBe('works')
+})
+
+test('an error in each control is broken, and one that shows the difference again settles it', async () => {
+  await using app = await panel()
+  const check = repairs(app, [turnedOn()])
+  const first = await check([true], { omitted: [503] })
+  expect(first).toMatchObject({ answer: 'broken', cases: [{ check: 'porch', title: outage.title, failed: 2, tried: 2, old: false }] })
+  const tickets = ticketsFor(first)
+  const half = await check([true], { omitted: [502] })
+  expect(half).toMatchObject({
+    answer: 'broken', cases: [{ previous: { crashTitle: outage.title } }, { check: 'porch', title: gateway.title, failed: 2, tried: 2 }],
+  })
+  const stuck = await check(['stuck'])
+  expect(stuck.answer).toBe('could not check')
+  expect(bugs(stuck, tickets).fixed).toEqual([])
+  const fixed = await check([true])
+  expect(fixed).toMatchObject({ answer: 'works', cases: [{ check: 'porch', control: 'without the deciding step' }] })
+  expect(bugs(fixed, ticketsFor(half)).fixed).toEqual([gateway.title])
+})
+
+test('alternating errors need five completed controls before a repair passes', async () => {
+  await using app = await panel()
+  const check = repairs(app, [turnedOn()])
+  const broken = await check([true], { omitted: [503, 502] })
+  expect(broken.cases).toHaveLength(2)
+  const partial = await check([true], { omitted: [false, 'stuck'] })
+  expect(partial.answer).toBe('could not check')
+  expect(partial.cases.map(c => c.previous?.crashTitle).toSorted()).toEqual([gateway.title, outage.title])
+  expect(bugs(partial, ticketsFor(broken)).fixed).toEqual([])
+  const complete = await check([true])
+  expect(complete.answer).toBe('works')
+  expect(complete.attempts.filter(t => t.control)).toHaveLength(5)
+})
+
+test.each([
+  [503, outage, gateway], [502, gateway, outage],
+] as const)('an accepted %i that still stops some controls does not hold up the repair of the other error', async (status, accepted, other) => {
+  await using app = await panel()
+  const check = repairs(app, [turnedOn()])
+  const broken = await check([true], { omitted: [503, 502] })
+  const fix = await check([true], { decisions: [accepted], omitted: [status, false] })
+  expect(fix.answer).toBe('works')
+  expect(bugs(fix, ticketsFor(broken)).fixed).toEqual([other.title])
+})
+
+test.each([
+  ['exit', 'The app stopped with exit code 1'], ['down', 'The new build does not start'],
+] as const)('neither an interrupted control nor one that an accepted error stops shows that other errors are gone (%s)', async (stop, title) => {
+  await using app = await panel()
+  const check = repairs(app, [turnedOn()])
+  await check([true], { omitted: [stop] })
+  const tickets = ticketsFor(await check([true], { decisions: [{ title, words: 'It needs a second try.' }], omitted: [503, 502] }))
+  for (const omitted of [[stop], [stop, 'stuck', false]] satisfies Answer[][]) {
+    const open = await check([true], { omitted })
+    expect(open.answer).toBe('could not check')
+    expect(open.cases.map(c => c.previous?.crashTitle).toSorted()).toEqual([gateway.title, outage.title])
+    expect(bugs(open, tickets).fixed).toEqual([])
+  }
+  const fix = await check([true], { omitted: [stop, false] })
+  expect(fix.answer).toBe('works')
+  expect(bugs(fix, tickets).fixed.toSorted()).toEqual([gateway.title, outage.title])
+})
+
+test('an error of the control stays open while the case itself fails and while the control cannot be played', async () => {
+  await using app = await panel()
+  const check = repairs(app, [turnedOn()])
+  const open = { answer: 'could not check', previous: { check: 'porch', crashTitle: outage.title, crashedIn: 'without the deciding step' } }
+  await check([true], { omitted: [503] })
+  expect((await check([false])).cases).toMatchObject([open, { check: 'porch', answer: 'broken', title: decision.title }])
+  expect((await check([true], { omitted: ['stuck'] })).cases).toMatchObject([open, { check: 'porch', answer: 'could not check' }])
+  expect((await check([true])).answer).toBe('works')
+})
+
+test('an error of the control that the old build shows later still counts if it was confirmed, and is an old bug otherwise', async () => {
+  for (const [often, answer] of [[[503], 'broken'], [[503, false, false, false, false], 'could not check']] satisfies [Answer[], Run['answer']][]) {
+    await using app = await panel()
+    const check = repairs(app, [turnedOn()])
+    expect((await check([true], { omitted: often })).answer).toBe(answer)
+    const both = await check([true], { omitted: [503], omittedBefore: [503] })
+    const error = { title: outage.title, failed: 2, old: true }
+    expect(both).toMatchObject(answer === 'broken' ? { answer, cases: [{ ...error, check: 'porch' }], oldBugs: [] }
+      : { answer, cases: [{ check: 'porch', details: 'The control stopped before the result could be checked.' }], oldBugs: [error] })
+    const clean = await check([true])
+    expect([clean.answer, clean.cases[0]!.previous?.crashTitle]).toEqual(['works', answer === 'broken' ? outage.title : undefined])
+  }
+})
+
+test('an error that comes now and then in the control on both builds does not hold up the next fix', async () => {
+  await using app = await panel()
+  const check = repairs(app, [turnedOn()])
+  const rare: Answer[] = [503, false, false, false, false]
+  const both = await check([true], { omitted: rare, omittedBefore: rare })
+  expect(both).toMatchObject({ answer: 'could not check', cases: [{ failed: 1, tried: 5, old: true }, { check: 'porch', answer: 'works' }] })
+  expect((await check([true])).answer).toBe('works')
+})
+
+test('errors that take turns in the control do not confirm one that the old build shows too', async () => {
+  await using app = await panel()
+  const check = repairs(app, [turnedOn()])
+  const turns: Answer[] = [502, 503, 503, 503, 503]
+  const mixed = await check([true], { omitted: turns, omittedBefore: [503] })
+  expect(mixed).toMatchObject({ answer: 'could not check', oldBugs: [{ title: outage.title, failed: 4 }] })
+  expect(mixed.cases.map(c => 'details' in c && c.details)).toEqual([`“${gateway.title}” came 1 of 5 times without the deciding step.`])
+})
+
+test('another error of the control does not make the one of the case itself one of the control', async () => {
+  await using app = await panel()
+  const check = repairs(app, [turnedOn()])
+  await check([503])
+  // The old build stops there in its own way, so nobody can tell whether the other error is new.
+  expect(await check([true], { omitted: [502], omittedBefore: ['exit'] })).toMatchObject({ answer: 'could not check', cases: [{ failed: 2, old: false }] })
+  const { answer, cases: [item] } = await check([true])
+  expect([answer, item!.previous!.crashTitle, item!.previous!.crashedIn]).toEqual(['works', outage.title, undefined])
+})
+
+test('accepting an error of the control says nothing about the case itself or another error there', async () => {
+  for (const [answers, omitted, title] of [[[503], [false], outage.title], [[true], [502], gateway.title]] satisfies [Answer[], Answer[], string][]) {
+    await using app = await panel()
+    const check = repairs(app, [turnedOn()])
+    await check([true], { omitted: [503] })
+    const accepted = await check([true], { decisions: [outage], omitted: [503] })
+    expect(accepted.accepted).toEqual([{ expectation: 'porch', check: 'porch', title: outage.title, crash: 'always', control: 'without the deciding step' }])
+    expect(accepted.cases).toEqual([])
+    expect(await check(answers, { omitted })).toMatchObject({ answer: 'broken', cases: [{ check: 'porch', title }] })
+    if (title === gateway.title) continue
+    const both = await check(answers, { decisions: [outage] })
+    expect(both.accepted!.map(a => [a.title, a.control])).toEqual([[title, 'without the deciding step'], [title, undefined]])
+  }
+})
+
+test('an accepted occasional error may return in the control, and another one there is still broken', async () => {
+  for (const answers of [[503, false], [503, 502]] satisfies Answer[][]) {
+    await using app = await panel()
+    const check = repairs(app, [turnedOn()])
+    await check(crashes)
+    const next = await check([true], { decisions: [outage], omitted: answers })
+    expect(next).toMatchObject(answers[1] === false ? { answer: 'works', cases: [{ check: 'porch', control: 'without the deciding step' }] }
+      : { answer: 'broken', cases: [{ title: gateway.title, old: false }] })
+  }
 })
 
 test('a correction leaves an inherited error where it came from, also once its own error is accepted', async () => {

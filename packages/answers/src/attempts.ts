@@ -1,8 +1,8 @@
 import { onPage, readingKeys, type Check, type Recording, when } from '@vostride/protocol/cases'
-import { byHand, ownFailure, type Case, type Next, type SavedExpectation } from '@vostride/protocol/facts'
-import { intermittentCrash } from '@vostride/protocol/occasional'
+import { byHand, ownFailure, type Case, type Control, type Next, type SavedExpectation } from '@vostride/protocol/facts'
+import { intermittentCrash, occasional, reproduceFailure, stillOpen } from '@vostride/protocol/occasional'
 import { bothOrders, needsOrder, releaseOrder, simultaneous } from '@vostride/protocol/timing'
-import { controlFor, retry, type Pending } from './attempts/controls.ts'
+import { alternative, controlFor, controlOn, retry, type Pending } from './attempts/controls.ts'
 import { dependsOnOrder, nextTrial, paired, retryMisses } from './attempts/rounds.ts'
 import { picture, problem, trials, unreadable, type Facts, type Seen, type Trial } from './attempts/trials.ts'
 import { matchesPrevious, sameReadings, sameRefusals } from './compare.ts'
@@ -28,11 +28,19 @@ function matched(recording: Recording, check: Check, failures: Trial[], old: Tri
   })
 }
 
-function pairs(after: number, before: number, count: number) {
+// The attempts at a case on both builds, or those at its control.
+type Series = Pick<ReturnType<typeof trials>, 'fresh' | 'before' | 'repeat'> & {
+  visit?: Trial
+  control?: Exclude<Control, 'on an empty reading'>
+  // The old build can have shown an error of the control when it played the case itself.
+  played?: Trial[]
+}
+
+function pairs(recording: Recording, { fresh, before, control }: Series, count: number) {
   const next: Next = []
   for (let i = 0; i < count; i++) {
-    if (i >= after) next.push({ purpose: i ? 'again' : 'first', build: 'after' })
-    if (i >= before) next.push({ purpose: 'before', build: 'before' })
+    if (i >= fresh.length) next.push(control ? controlOn('after', recording, control) : { purpose: i ? 'again' : 'first', build: 'after' })
+    if (i >= before.length) next.push(control ? controlOn('before', recording, control) : { purpose: 'before', build: 'before' })
   }
   return next
 }
@@ -49,9 +57,12 @@ function interruptionDetails(stop: NonNullable<Facts['stop']>, { fresh, before, 
 }
 
 function evidence(check: Check, t: Trial) {
-  const failure = t.trace.failures?.[0]
+  const { control, eligible, failures, readings, stop } = t.trace
+  const failure = failures?.[0]
   if (!t.crash && failure?.kind === 'extension') return failure.id
-  return t.crash?.id ?? t.results.get(check.id)?.reading ?? t.trace.stop?.id ?? t.trace.failures?.[0]?.id
+  // Without the step that this check reads, any other reading shows that the control came to its end.
+  const reading = t.results.get(check.id)?.reading ?? (control && readings[0])
+  return t.crash?.id ?? (control && eligible === false ? undefined : reading) ?? stop?.id ?? failure?.id
 }
 
 // Every attempt needs a bug in the report that says what stopped it. One cause can fail many requests
@@ -70,10 +81,16 @@ function errorTitles(fresh: Trial[], own: string | undefined, separate: (string 
   return [...titles, ...open]
 }
 
-function study(check: Check, data: ReturnType<typeof trials>, subject: RecordedCase, title?: string, separate?: Case['previous']) {
-  const { fresh, before, visit } = data
+function study(check: Check, data: Series, subject: RecordedCase, title?: string, separate?: Case['previous']) {
+  const { fresh, before, visit, control } = data
   const crash = title !== undefined
+  // What a control leaves out can end it early. It only has to get past the step that failed.
+  const step = control && Math.max(...fresh.flatMap(t => t.crashes.flatMap(c => c.title === title ? c.step ?? 0 : [])))
   function obstacle(t: Trial) {
+    if (step !== undefined) {
+      const { eligible, failures, steps } = t.trace
+      return eligible !== false || !failures?.length && steps.some(s => s.number > step && s.result.outcome === 'not sent') ? undefined : t.problem
+    }
     // A completed search can show the app responded even if the value is ambiguous.
     const readings = t.readings.get(check.id)
     return crash && readings?.size === readingKeys(check).length && readings.values().every(r => r.state !== 'not read')
@@ -83,7 +100,8 @@ function study(check: Check, data: ReturnType<typeof trials>, subject: RecordedC
   const valid = fresh.filter(eligible)
   const original = before.filter(eligible)
     .toSorted((a, b) => Number(!!a.absent) - Number(!!b.absent))
-  const inherited = (found: Trial[]) => original.some(t => !t.crash?.accepted && matched(subject.recording, check, found, t))
+  const inherited = (found: Trial[]) => [...original, ...data.played ?? []].some(t =>
+    !t.crash?.accepted && matched(subject.recording, check, found, t))
   const shown = valid.flatMap(t => {
     if (!crash) return t.results.get(check.id)!.result === 'fail' ? t : []
     const error = t.crashes.find(c => c.title === title && !c.accepted)
@@ -92,7 +110,7 @@ function study(check: Check, data: ReturnType<typeof trials>, subject: RecordedC
   const old = inherited(shown)
   // Only unaccepted errors on the same side of the change confirm each other, once per attempt.
   const others = crash ? valid.filter(t => t.crash && !shown.some(s => s.trace === t.trace)) : []
-  const confirming = others.filter(t => !t.crash!.accepted && (subject.expectation.basis === 'current' || inherited([t]) === old))
+  const confirming = others.filter(t => !t.crash!.accepted && (!control && subject.expectation.basis === 'current' || inherited([t]) === old))
   const seen = !crash && subject.seen?.readings[check.reading] && visit && !problem(visit, check) &&
     visit.results.get(check.id)!.result === 'fail' ? visit.readings.get(check.id)?.get(check.reading) : undefined
   // The next repair remembers the first cited value and order, so cite a failure that is known already. Prefer a match
@@ -130,7 +148,7 @@ function study(check: Check, data: ReturnType<typeof trials>, subject: RecordedC
   const full = seen && subject.seen?.full
   const intermittentCrash = !crash && original.length > 0 && before.some(t => t.crash)
   // Each of several errors came only now and then, so one good replay can miss what half a fix has left.
-  const several = subject.previous?.values().some(p => p.answer !== 'works' && p.seen)
+  const several = subject.previous?.values().some(p => p.answer !== 'works' && p.seen && p.crashedIn === control)
   const need = full || several || intermittentCrash || others.length || inconsistent(valid) || inconsistent(original) ? 5
     : shown.length ? 2 : 1
   const incomplete = fresh.find(obstacle)
@@ -138,19 +156,19 @@ function study(check: Check, data: ReturnType<typeof trials>, subject: RecordedC
   const issue = incomplete ? obstacle(incomplete) : shown.length ? before.values().map(obstacle).find(Boolean) : undefined
   // Any error in the attempt can explain the same interruption on the original build, even an accepted one.
   const failures = crash ? valid.flatMap(t => t.crashes.map(crash => ({ ...t, crash }))) : shown
-  return { source, check, crash, issue, incomplete, seen, need, valid, original, failures, repeated }
+  return { source, check, crash, title, data, issue, incomplete, seen, need, valid, original, failures, repeated }
 }
 
 type Study = ReturnType<typeof study>
 
-function nextPairs(studies: Study[], data: ReturnType<typeof trials>): Next {
+function nextPairs(recording: Recording, studies: Study[], data: Series): Next {
   const eligible = studies.filter(s => !s.issue)
   if (!eligible.length) return []
   const { fresh, before } = data
   // An accepted crash still interrupted the reading, so it could have hidden a wrong value.
   const retry = fresh.some(t => t.crash?.accepted) ? 5 : 0
   const size = Math.max(fresh.length, before.length, retry, data.repeat, ...eligible.map(s => s.need))
-  return pairs(fresh.length, before.length, Math.min(5, size))
+  return pairs(recording, data, Math.min(5, size))
 }
 
 // Each trial exercises all checks. Share its request, including when two checks
@@ -174,9 +192,15 @@ export function assess(subject: RecordedCase, facts: Facts): { cases: Case[], ne
   const data = recording.steps.some(when) ? {
     ...attempts, fresh: retryMisses(attempts.fresh), before: retryMisses(attempts.before),
   } : attempts
-  const { fresh, controls } = data
+  const { fresh, controls, oldControls } = data
+  const way = alternative(recording)
+  const control = way === 'on an empty reading' ? undefined : way
+  const [compared, comparedBefore] = [controls, oldControls].map(list => list.filter(t => control && t.trace.control === control))
+  const comparison: Series = { control, fresh: compared!, before: comparedBefore!, repeat: 0, played: data.before.map(data.withBackground) }
   // A missed release does not make an accepted crash occasional again.
-  if (fresh.length >= 5 && fresh.every(t => t.crash?.accepted === 'sometimes')) for (const t of fresh) delete t.crash!.accepted
+  for (const { fresh } of [data, comparison]) {
+    if (fresh.length >= 5 && fresh.every(t => t.crash?.accepted === 'sometimes')) for (const t of fresh) delete t.crash!.accepted
+  }
   const effects = recording.checks.filter(c => !c.given)
   const studies = effects.map(check => study(check, data, subject))
   const hasFailure = studies.some(s => s.failures.length)
@@ -185,7 +209,8 @@ export function assess(subject: RecordedCase, facts: Facts): { cases: Case[], ne
   // A confirmed crash can return alongside a readable value, even if the original now fails too.
   const withReturned = (t: Trial) => ({ ...t, crashes: [...t.crashes, ...data.recurring.get(t.trace.id) ?? []] })
   const errors = fresh.map(withReturned).map(t => ({ ...t, crash: t.crashes.find(c => !c.accepted) ?? t.crashes[0] }))
-  const own = primary.previous?.crashTitle
+  const prior = primary.previous
+  const own = prior?.crashTitle
   const titles = errorTitles(errors, own, separate.map(p => p.crashTitle))
   if (titles.length) {
     // What the page shows still counts beside an error that came back, unless that error had the place of the check.
@@ -196,21 +221,31 @@ export function assess(subject: RecordedCase, facts: Facts): { cases: Case[], ne
     studies.push(...titles.map(title => study(first, { ...data, fresh: errors, before }, subject, title)))
   } else if (!primary.failed && primary.tried >= (together ? 5 : 1)) {
     // The same recording can test different builds or release orders. Failures seen together still need separate cases.
-    for (const prior of separate.filter(intermittentCrash)) {
-      if (!together && (prior.seen || prior.failing === primary.previous?.failing)) continue
-      studies.push(study(first, data, subject, undefined, prior))
+    // Playing the case itself never shows an error that came only in the control.
+    for (const crash of separate.filter(p => !p.crashedIn && intermittentCrash(p))) {
+      if (!together && (crash.seen || crash.failing === prior?.failing)) continue
+      studies.push(study(first, data, subject, undefined, crash))
     }
   }
   const blocked = studies.every(s => s.issue) || data.before.some(t => t.problem?.reason === 'no way to try it')
-  const pairs = !together ? nextPairs(studies, data) : blocked ? [] :
+  const pairs = !together ? nextPairs(recording, studies, data) : blocked ? [] :
     nextTrial(recording, data, attempts, !!data.repeat || studies.some(s => s.failures.length))
 
-  function result(item: Study): Case {
-    const { source, check, crash, issue, incomplete, seen: discrepancy, original, failures } = item
+  // An error in the control is judged like one in the case itself, by the same control on both builds.
+  const controlErrors = errorTitles(comparison.fresh, own, separate.map(p => p.crashTitle)).map(title => study(first, comparison, subject, title))
+  const controlPairs = nextPairs(recording, controlErrors, comparison)
+  // A repair has to play the control again in which an open error came, also if the check has proved itself before.
+  // One that comes again has its own case by then.
+  const open = subject.previous?.values().filter(p => p.answer !== 'works' && p.crashedIn &&
+    !controlErrors.some(e => e.title === p.crashTitle)).toArray() ?? []
+  const again = Math.max(0, ...open.map(p => p.seen ? 5 : 1)) - comparison.fresh.length
+
+  // Only one failure can have the place of the check.
+  function result(item: Study, holds = !item.crash || !hasFailure && item === studies[0]): Case {
+    const { source, check, crash, data: { fresh, before, control: kind }, issue, incomplete, seen: discrepancy, original, failures } = item
     const { previous, failed, tried, restsOn } = source
-    // Only one failure can have the place of the check.
-    const proof = crash && (hasFailure || item !== studies[0])
-      ? { ...source, check: undefined, previous: undefined, failing: undefined } : source
+    const base = holds ? source : { ...source, check: undefined, previous: undefined, failing: undefined }
+    const next = kind ? controlPairs : pairs
     function pending(action: Pending, ids = restsOn, extension = false): Extract<Case, { answer: 'could not check' }> {
       const plan = facts.stop ? {
         reason: facts.stop, details: interruptionDetails(facts.stop, attempts),
@@ -218,7 +253,7 @@ export function assess(subject: RecordedCase, facts: Facts): { cases: Case[], ne
         // One that never answers can use up the time, and another run would wait for it again.
         ...(extension && { details: action.details, remedy: action.remedy }),
       } : action
-      return { ...proof, answer: 'could not check', ...plan, restsOn: ids }
+      return { ...base, answer: 'could not check', ...plan, restsOn: ids }
     }
 
     const matchedTrials = paired(recording, item.valid, original)
@@ -229,11 +264,11 @@ export function assess(subject: RecordedCase, facts: Facts): { cases: Case[], ne
     // What a partial fix showed only once can be new as well. Both need a confirmation of this very result.
     const known = item.repeated && (!!previous?.confirmation || !dependent && !previous?.established)
     const review = !known && (dependent || !crash && (!byHand(expectation, recording) || expectation.basis === 'idea'))
-    if (pairs.length && !facts.stop) {
-      return pending(unsettled(failed ? 'The failure needs another comparison.' : 'The comparison is unfinished.', pairs))
+    if (next.length && !facts.stop) {
+      return pending(unsettled(failed ? 'The failure needs another comparison.' : 'The comparison is unfinished.', next))
     }
     if (original.some(t => t.crash && !matched(recording, check, failures, t)) ||
-      (failed && !matchedTrials && data.before.some(t => t.crash))) {
+      (failed && !matchedTrials && before.some(t => t.crash))) {
       return pending(unsettled('The original build stopped before a comparable result.', []))
     }
     if (dependent && expectation.basis !== 'current') {
@@ -249,7 +284,7 @@ export function assess(subject: RecordedCase, facts: Facts): { cases: Case[], ne
         return pending(retry(unreadable('No picture of the failure was kept.')))
       }
       return {
-        ...proof, answer: 'broken', failing: facts.builds.after,
+        ...base, answer: 'broken', failing: facts.builds.after,
         ...(review && { next: [{ ask: 'second look' as const }] }),
       }
     }
@@ -264,8 +299,10 @@ export function assess(subject: RecordedCase, facts: Facts): { cases: Case[], ne
       return pending(unsettled('An accepted crash prevented this check.', []), fresh.map(t => t.crash!.id))
     }
     if (!tried || failed && !matchedTrials) return pending(unsettled('The case still needs matched attempts on both builds.', []))
-    if (failed) return pending(unsettled('The failure happened only once.', [{ ask: 'another recording' }],
-      'Record all the conditions needed to reproduce it.'))
+    if (failed) return pending(unsettled(
+      kind ? `“${item.title}” came ${failed} of ${tried} times ${kind}.` : 'The failure happened only once.',
+      [{ ask: 'another recording' }], 'Record all the conditions needed to reproduce it.',
+    ))
     if (together && (tried !== 5 || needsOrder(recording.steps) && !bothOrders(item.valid.map(t => t.trace)))) {
       const stops = fresh.flatMap(t => t.crash?.accepted ? t.crash.id : [])
       if (stops.length) return pending(unsettled('An accepted crash prevented this check.', []), [...restsOn, ...stops])
@@ -279,17 +316,33 @@ export function assess(subject: RecordedCase, facts: Facts): { cases: Case[], ne
         full ? 'Have an independent reader explain the difference.' : 'Repeat the complete sequence from the visit.',
       ), [discrepancy.id, ...restsOn])
     }
-    if (previous?.control || (hasFailure && !previous?.failing)) return { ...source, answer: 'works' }
+    if (hasFailure && !previous?.failing) return { ...source, answer: 'works' }
+    if (again > 0) return pending(unsettled('The comparison is unfinished.', Array.from({ length: again }, () => controlOn('after', recording, control!))))
+    if (previous && open.includes(previous)) {
+      if (occasional(previous)) {
+        return pending(unsettled(stillOpen(previous), [{ ask: 'another recording' }], reproduceFailure(previous, recording)))
+      }
+      // When errors took turns, all five controls count, also one that an accepted error stops. Any other interruption leaves one missing.
+      if (controlErrors.length || previous.seen && comparison.fresh.some(t => t.trace.eligible === false && !t.crash)) {
+        return pending(unsettled(stillOpen(previous), [], 'Repeat the verification.'))
+      }
+    }
+    if (previous?.control) return { ...source, answer: 'works' }
+    // Playing the case itself never shows an error that came only in the control.
+    const history = previous?.crashedIn ? undefined : previous
     // The old build can have had the same crash all along.
-    if (!together && intermittentCrash(previous) && !matchedTrials && !data.before.some(t => t.crash)) {
+    if (!together && intermittentCrash(history) && !matchedTrials && !data.before.some(t => t.crash)) {
       return pending(unsettled('The case still needs matched attempts on both builds.', []))
     }
-    const control = controlFor(recording, controls, check, previous)
-    if ('reason' in control) return pending(control)
-    return { ...source, answer: 'works', control: control.control, restsOn: [...restsOn, ...control.readings] }
+    if (comparison.fresh.length >= 5 && comparison.fresh.every(t => t.crash?.accepted)) {
+      return pending(unsettled('An accepted crash prevented this check.', []), [...restsOn, ...comparison.fresh.map(t => t.crash!.id)])
+    }
+    const proof = controlFor(recording, controls, check, history)
+    if ('reason' in proof) return pending(proof)
+    return { ...source, answer: 'works', control: proof.control, restsOn: [...restsOn, ...proof.readings] }
   }
 
-  const cases = studies.map(result)
+  const cases = studies.map(s => result(s))
   // A reproduced failure tests the whole recording. Only the check that failed
   // owns the saved build and can cite its control.
   if (cases.some(c => (c.control ?? c.previous?.control) === 'on the failing build')) {
@@ -299,6 +352,12 @@ export function assess(subject: RecordedCase, facts: Facts): { cases: Case[], ne
       }
     }
   }
+  // There too an error holds the place of the check, but not if the check has failed before or the error has a case of its own.
+  // An old bug leaves the check open. One that an earlier run has confirmed still counts.
+  const standIn = !hasFailure && !(prior?.failed && !prior.crash) && controlErrors.find(({ source, title }) =>
+    (!source.old || ownFailure(prior) && own === title) && !separate.some(p => p.crashTitle === title))
+  if (standIn) cases.shift()
+  cases.push(...controlErrors.map(item => result(item, item === standIn)))
   const stopped = facts.stop || together && cases.some(c => c.answer === 'could not check' && c.reason === 'no way to try it')
   const next = stopped ? [] : pairs.length ? pairs : requests(cases)
   return { cases, next: together && next.some(n => 'purpose' in n) ? next.slice(0, 1) : next }

@@ -20,7 +20,9 @@ export type Trial = z.infer<typeof Trial>
 export function matchesBuild({ purpose, control }: Omit<Trial, 'id'>, build: Build) {
   if (purpose === 'look') return true
   if (purpose === 'before') return build === 'before'
-  return build === (control === 'on the failing build' ? 'failing' : 'after')
+  if (control === 'on the failing build') return build === 'failing'
+  // Only the same control on the old build shows whether an error in it is new.
+  return build === 'after' || !!control && build === 'before'
 }
 
 const onBuild = { attempt: Trial, build: Build }

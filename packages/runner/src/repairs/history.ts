@@ -1,6 +1,6 @@
 import { matchesPrevious } from '@vostride/answers/compare'
 import { crashId, effectId, onPage, readingKey, readingKeys, type Expectation, type Recording } from '@vostride/protocol/cases'
-import { crashed, savedCrashTitle } from '@vostride/protocol/crashes'
+import { crashControl, crashed, savedCrashTitle } from '@vostride/protocol/crashes'
 import {
   casesByCheck, citedFailure, explainedFailure, failingBuild, knownFailure, retainedFailure, type Case, type Reading, type Run, type SavedSource,
 } from '@vostride/protocol/facts'
@@ -102,6 +102,7 @@ function history(run: Run, readings: Map<string, Reading>, item: Case, check: st
   if (!reading && item.restsOn.length && crashed(run, item)) {
     prior.crash = true
     prior.crashTitle = savedCrashTitle(run, item, build)
+    prior.crashedIn = crashControl(run, item, build)
   }
   if (answer !== 'broken') {
     // A partial fix that fails differently does not settle the earlier bug, but nobody has confirmed the new result.
@@ -161,8 +162,8 @@ export function previousFor(
       if (!origin) continue
       const prior = history.get(origin)
       if (!prior) continue
-      // A revised check must prove itself again, on the same saved build.
-      const { confirmation, established, control, check, ...comparison } = prior
+      // A revised check must prove itself again, on the same saved build. Its own steps have to show a crash of a control.
+      const { confirmation, established, control, crashedIn, check, ...comparison } = prior
       // Once a second reader finds that the check was wrong, a right one has nothing of it to show. What another reader
       // had confirmed stays open all the same.
       if (explainedFailure({ validations }, { expectation: recording.expectation, check: origin })) {

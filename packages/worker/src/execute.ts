@@ -282,10 +282,8 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
           result.absentUnder = found?.state === 'not there' && !found.reason ? found.anchor ?? reply.view!.path : undefined
         }
       }
-      const compared = result.outcome === 'not sent'
-        ? attempt.purpose === 'before' && result.absentUnder
-        : attempt.purpose === 'first' || attempt.purpose === 'again'
-      if (!compared) delete result.optionKeys
+      const compared = result.outcome === 'not sent' ? result.absentUnder : build === 'after'
+      if (!compared || attempt.purpose === 'look') delete result.optionKeys
       if (before && action.do === 'click' && result.outcome === 'done') {
         const during = observation.view && beforeDelivery && { start: observation.view, end: beforeDelivery }
         const made = reply.view ? created(before, reply.view, action, during) : unread('The table could not be read after the click.')

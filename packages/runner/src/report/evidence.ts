@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { compare, compareCheck, filledIn, parse } from '@vostride/answers/compare'
 import { violationTitle } from '@vostride/answers/verdict'
-import { ofExtension, onPage, readingKeys, when, type Check, type Recording } from '@vostride/protocol/cases'
+import { checksIn, ofExtension, onPage, readingKey, readingKeys, when, type Check, type Recording } from '@vostride/protocol/cases'
 import {
   citedFailure, type Accessibility, type Case, type Command, type Failure, type Observation, type Reading, type Run,
   type SavedExpectation, type SavedSource, type Scan, type Trace,
@@ -354,9 +354,24 @@ export function evidence(run: Run) {
     return lines.join(' ')
   }
 
+  function pagesRead(recording: Recording, trace: Trace) {
+    // An app can stop on the first read before the worker returns anything.
+    if (!trace.steps.length && !trace.readings.length) return checksIn(recording, trace.control).flatMap(readingKeys).slice(0, 1)
+    return trace.readings.flatMap(id => {
+      const reading = readings.get(id)!
+      const check = reading.check && checks.get(reading.check)?.check
+      const key = check && readingKey(recording, check, reading.person, trace.control)
+      const read = key && recording.readings[key]
+      return key && read && onPage(read) && read.path ? key : []
+    })
+  }
+
   function details(item: Case, promise: SavedExpectation): Detail[] {
     const cited = item.restsOn.map(id => proofs.get(id)!)
-    const candidates = cited.filter(({ trace }) => trace.purpose === 'first' || trace.purpose === 'again')
+    const citedTrial = citedFailure(run, item)
+    // An error that came in a control has to be seen in the steps of that control.
+    const control = citedTrial?.trace.control
+    const candidates = cited.filter(({ trace }) => trace.build === 'after' && trace.purpose !== 'look' && trace.control === control)
     const baseline = [...(item.before ?? []).map(id => proofs.get(id)!), ...cited.filter(p => p.trace.purpose === 'before')]
     // The first old value for this check supplies any types the check left out.
     const original = (id?: string) => baseline.find(p => p.reading?.state === 'read' && p.reading.check === id)?.reading
@@ -370,7 +385,6 @@ export function evidence(run: Run) {
       const before = originalsFor(recording, check, baseline.flatMap(p => p.pair ? p.pair.values().toArray() : []))
       return compareCheck(check, pair, before).result === 'fail'
     }
-    const citedTrial = citedFailure(run, item)
     const recording = recordingOf(item, candidates[0])
     const timed = recording?.steps.some(when)
     // A missed release or a check that depends on the winner has no comparable result to show.
@@ -421,7 +435,8 @@ export function evidence(run: Run) {
     if (trial) {
       const stopped = trace?.stop?.cause === 'extension' || trace?.failures?.some(item => item.kind === 'extension')
       const who = people ? ' for one of ' + people.join(' and ') : ''
-      if (!stopped) lines.push(['Expected', check && reading ? expected(check, countRows, reading, before) + who : promise.says, 'value'])
+      // The promise can be about the very step that a control leaves out.
+      if (!stopped) lines.push(['Expected', check && reading ? expected(check, countRows, reading, before) + who : control ? 'No error' : promise.says, 'value'])
       lines.push(['Found', result(trial), 'value'])
       if (command?.lastLines) lines.push(['Last lines', command.lastLines])
       for (const other of trace?.commands ?? []) {
@@ -443,10 +458,12 @@ export function evidence(run: Run) {
     lines.push(...notes)
     if (promise.sources.length) lines.push(['Promised', promise.sources.map(value => source(value, run))])
     if (trace && recording) {
-      const keys = trial?.pair ? trial.pair.keys().toArray() : check && reading && reading.state !== 'not read' ? [check.reading] : []
+      // Other pages are only opened after the last step, which an error in the background does not prevent.
+      const keys = trial?.pair ? trial.pair.keys().toArray() : check && reading && reading.state !== 'not read' ? [check.reading] :
+        failure && failure.step === trace.steps.at(-1)?.number ? pagesRead(recording, trace) : []
       lines.push(['Steps', steps(recording, trace, keys, command?.step ?? failure?.step)])
     }
-    if (item.tried) lines.push(['Seen', `${item.seen ?? item.failed} of ${item.tried} times`])
+    if (item.tried) lines.push(['Seen', `${item.seen ?? item.failed} of ${item.tried} times` + (control ? ' ' + control : '')])
     const old = new Set(baseline.flatMap(proof => {
       const timing = recording && timings(recording, proof.trace)
       const refusal = refused(proof, trace, recording, check)
@@ -462,7 +479,7 @@ export function evidence(run: Run) {
     }))
     if (!old.size) {
       // The old build lacks what the change adds, so its attempt ended without a reading.
-      const attempts = run.attempts.filter(t => t.purpose === 'before' && t.expectation === item.expectation &&
+      const attempts = run.attempts.filter(t => t.build === 'before' && t.purpose !== 'look' && t.control === control && t.expectation === item.expectation &&
         (!t.check || recording?.checks.some(c => c.id === t.check)))
       for (const { result } of attempts.flatMap(t => t.steps)) if (result.outcome === 'not sent') old.add(result.because)
     }

@@ -1,8 +1,8 @@
-import { checksIn, groups, readingKeys, Recording, shiftReadings, stepsIn, type Check } from '@vostride/protocol/cases'
+import { checksIn, groups, readingKeys, Recording, shiftReadings, type Check } from '@vostride/protocol/cases'
 import { matchesCrash } from '@vostride/protocol/crashes'
 import type { Case, Control, Next } from '@vostride/protocol/facts'
 import { reproduceFailure } from '@vostride/protocol/occasional'
-import { controlCount, omittedStep, releaseOrder, simultaneous, twoPeople } from '@vostride/protocol/timing'
+import { controlCount, releaseOrder, simultaneous, twoPeopleIn } from '@vostride/protocol/timing'
 import { wantsValue } from '../compare.ts'
 import { nextOrder, retryMisses } from './rounds.ts'
 import { problem, unreadable, type Problem, type Trial } from './trials.ts'
@@ -22,7 +22,12 @@ function weak(details: string): Pending {
   }
 }
 
-function alternative(recording: Recording) {
+export function controlOn(build: 'before' | 'after', recording: Recording, control: Exclude<Control, 'on an empty reading'>): Next[number] {
+  const ordered = twoPeopleIn(recording, control)
+  return { purpose: 'control', build, control, ...(ordered && { order: 'forward' }) }
+}
+
+export function alternative(recording: Recording) {
   const { steps, control } = recording
   if (control) return 'as' in control ? 'as another person' : 'with another step'
   const index = steps.findIndex(s => 'deciding' in s && s.deciding)
@@ -60,14 +65,12 @@ export function controlFor(recording: Recording, all: Trial[], check: Check, pre
   const kind = intermittent ? undefined : alternative(recording)
   if (kind === 'on an empty reading') return { control: kind, readings: [] }
   if (kind) {
-    const trial = controls(kind)[0]
+    const played = controls(kind)
+    const trial = played.find(t => !t.crash) ?? played[0]
     if (!trial) {
-      const steps = stepsIn(recording, kind)
-      const ordered = twoPeople(steps, omittedStep(steps, kind))
       return {
         reason: 'not settled', details: 'The passing case still needs a control.',
-        remedy: 'Check whether the result changes ' + kind + '.',
-        next: [{ purpose: 'control', build: 'after', control: kind, ...(ordered && { order: 'forward' }) }],
+        remedy: 'Check whether the result changes ' + kind + '.', next: [controlOn('after', recording, kind)],
       }
     }
     const result = trial.results.get(check.id)
@@ -82,7 +85,7 @@ export function controlFor(recording: Recording, all: Trial[], check: Check, pre
   const failing = previous?.failing
   if (!failing) return weak(kind ? 'No passing check failed in the control.' : 'There is no way to show that this check can fail.')
   const control = 'on the failing build'
-  const ordered = twoPeople(recording.steps)
+  const ordered = twoPeopleIn(recording)
   if (previous.order && !ordered) return weak('The recording no longer plays the actions together.')
   // An app that stopped can leave the release unknown. Then either order can show it again.
   const order = previous.order ?? (ordered && required !== 2 ? 'forward' : undefined)

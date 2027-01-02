@@ -4,8 +4,8 @@ import { join } from 'node:path'
 import { expect, test, vi } from 'vitest'
 import { assess, type RecordedCase } from '@vostride/answers/attempts'
 import { decide } from '@vostride/answers/verdict'
-import { checksIn, readingKeys, readInControl, Recording, when } from '@vostride/protocol/cases'
-import { citedFailure, Next, parseRun, type Order, type Reading, type Run, type Trace } from '@vostride/protocol/facts'
+import { checksIn, crashId, readingKeys, readInControl, Recording, when } from '@vostride/protocol/cases'
+import { citedFailure, Next, parseRun, type Case, type Order, type Reading, type Run, type Trace } from '@vostride/protocol/facts'
 import { releaseOrder, untimed } from '@vostride/protocol/timing'
 import { bugs } from './extensions/bugs.ts'
 import { limit, playing } from './limit.ts'
@@ -560,11 +560,69 @@ test('the old build needs timing only when a later candidate fails', () => {
   expect(result().next).toEqual([{ ...after, order: 'forward' }])
 })
 
-test('a failed control leaves five passes open', () => {
-  const { add, both, verdict } = example()
+test('after five passes an error in the control is compared with the old build, one trial at a time', () => {
+  const { add, both, result, verdict } = example()
   both(passes, ['pass'])
-  add({ purpose: 'control', build: 'after', control: omit }, 'crash')
-  expect(verdict().cases).toMatchObject([{ answer: 'could not check', tried: 5, reason: 'cannot be read' }])
+  const control = { purpose: 'control', build: 'after', control: omit } as const
+  const original = { ...control, build: 'before' } as const
+  add(control, 'crash')
+  expect(verdict().cases).toMatchObject([{ answer: 'could not check', failed: 1, tried: 1 }])
+  for (const [next, out] of [[original, 'pass'], [control, 'crash'], [original, 'pass']] satisfies [Play, Outcome][]) {
+    expect(result().next).toEqual([next])
+    add(next, out)
+  }
+  expect(verdict().cases).toMatchObject([{ answer: 'broken', title: '/redeem answered with status 500', failed: 2, tried: 2, old: false }])
+})
+
+test('a comparison alone brings two people together and keeps its release order on repair', () => {
+  const recording = Recording.parse({
+    ...coupon, steps: [coupon.steps[0], { ...request, as: 'Ray', result: 'two' }],
+    control: { number: 2, step: { ...request, as: 'Ray', result: 'two', when: together } },
+  })
+  const start = example(recording)
+  start.add(first)
+  start.add(old)
+  const control = { purpose: 'control', control: 'with another step', order: 'forward' } as const
+  expect(start.result().next).toEqual([{ ...control, build: 'after' }])
+  for (const build of ['after', 'before', 'after', 'before'] as const) {
+    start.add({ ...control, build }, build === 'after' ? 'crash' : 'pass').steps[1]!.timing = 'forward'
+  }
+  const broken = start.verdict()
+  expect(broken.answer).toBe('broken')
+  const fix = example(recording, broken)
+  fix.add(first)
+  fix.add(old)
+  expect(fix.result().next).toEqual([{ ...control, build: 'after' }])
+  fix.add({ ...control, build: 'after' }, 'fail').steps[1]!.timing = 'forward'
+  expect(fix.verdict().cases).toMatchObject([{ answer: 'works', previous: { crashedIn: control.control, order: 'forward' } }])
+})
+
+test('after an error in each control a repair needs its five passes and one control without it', () => {
+  const start = example()
+  start.both(passes, ['pass'])
+  const control = { purpose: 'control', build: 'after', control: omit } as const
+  for (const build of ['after', 'before', 'after', 'before'] as const) start.add({ ...control, build }, build === 'after' ? 'crash' : 'pass')
+  const fix = example(coupon, start.verdict())
+  fix.both(passes, ['pass'])
+  expect(fix.result().next).toEqual([control])
+  fix.add(control)
+  expect(fix.verdict().cases).toMatchObject([{ answer: 'works', tried: 5, control: omit, previous: { crashedIn: omit } }])
+})
+
+test('five passes of a pair say nothing about an occasional error of its control', () => {
+  const { subject, both, add, result } = example()
+  const crashTitle = '/redeem answered with status 500'
+  subject.previous = new Map<string, NonNullable<Case['previous']>>([
+    ['refused', { run: '1', answer: 'works', control: omit }],
+    [crashId('refused', crashTitle), {
+      run: '1', check: 'refused', answer: 'could not check', failing: 'f'.repeat(64), crash: true, crashTitle, crashedIn: omit, failed: 1, tried: 5,
+    }],
+  ])
+  both(passes, ['pass'])
+  const control = { purpose: 'control', build: 'after', control: omit } as const
+  expect(result().next).toEqual([control])
+  add(control)
+  expect(result()).toMatchObject({ next: [], cases: [{ check: 'refused', answer: 'works' }] })
 })
 
 const bothChecks = { ...coupon, checks: [

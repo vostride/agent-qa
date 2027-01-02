@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { Expected } from '@vostride/protocol/cases'
-import { parseRun, type Progress, type Run, type Violation } from '@vostride/protocol/facts'
+import { parseRun, type Progress, type Run, type Trace, type Violation } from '@vostride/protocol/facts'
 import { bugs } from './extensions/bugs.ts'
 import { exitCode, progress, render, unsaved } from './report.ts'
 
@@ -787,6 +787,156 @@ test('a crash stops the steps at the failed action and preserves the actual HTTP
   expect(output).toContain('Found      HTTP 503 at /pack. No printer.')
   expect(output).toContain('2. Ivy clicks button “Add samples”')
   expect(output).not.toContain('Bo opens')
+})
+
+test.each([
+  ['without the deciding step', undefined, ['1. Ivy opens /orders/42', '2. Bo opens /lists']],
+  ['as another person', { as: { Bo: 'Max' } }, ['2. Ivy clicks button “Add samples” in “Spring”', '3. Max opens /lists']],
+  ['with another step', { number: 2, step: { do: 'open', as: 'Ivy', path: '/mail' } }, ['2. Ivy opens /mail', '3. Bo opens /lists']],
+] as const)('an error that came only %s is shown with the steps that met it', (control, changed, lines) => {
+  const run = packing()
+  const recording = run.recordings[0]!
+  Object.assign(recording, { control: changed })
+  run.readings[1] = { ...run.readings[1]!, state: 'read', value: JSON.stringify(packets) }
+  run.attempts.length = run.readings.length = 2
+  run.files.length = 4
+  for (const build of ['after', 'before', 'after', 'before'] as const) {
+    const attempt = { id: 't' + run.attempts.length, purpose: 'control', control } as const
+    const steps = structuredClone(run.attempts[0]!.steps).filter(s => control !== 'without the deciding step' || s.number !== 2)
+    const trace: Trace = { ...attempt, build, expectation: 'packing', steps, readings: [] }
+    run.attempts.push(trace)
+    if (build === 'after') {
+      // The attempt goes on beside an error in the background.
+      trace.failures = [{ id: attempt.id + '-error', kind: 'response', status: 502, details: 'Bad gateway.', place: '/lists', step: 3, background: { noRoute: false } }]
+      continue
+    }
+    trace.readings = ['r' + attempt.id]
+    run.readings.push({
+      ...run.readings[0]!, id: 'r' + attempt.id, attempt, person: control === 'as another person' ? 'Max' : 'Bo',
+      state: 'read', value: JSON.stringify(packets.slice(0, 1)), kept: ['packing.csv'],
+    })
+    run.files.push({ path: `files/${attempt.id}/packing.csv`, hash })
+  }
+  const title = '/lists answered with status 502'
+  run.cases = [{
+    ...subject, answer: 'broken', title, failed: 2, tried: 2, old: false, failing: run.builds.after,
+    restsOn: ['t2-error', 't4-error'], before: ['rt3', 'rt5'],
+  }]
+  const output = facts(run)
+  expect(output).toContain(`broken  ${title}`)
+  expect(output).toContain('Expected   No error\n        Found      HTTP 502 at /lists. Bad gateway.\n')
+  for (const line of lines) expect(output).toContain(line)
+  expect(output).not.toContain('button “Print”')
+  if (control !== 'as another person') expect(output).not.toContain('Add samples')
+  expect(output).toContain(`Seen       2 of 2 times ${control}\n`)
+  expect(output).toMatch(/Old build {2}.*Lime/)
+  const because = 'There is no page with lists.'
+  for (const trace of run.attempts) {
+    if (trace.build !== 'before' || !trace.control) continue
+    const at = trace.steps.findIndex(s => s.number === 3)
+    trace.steps.splice(at, 9, { number: 3, result: { outcome: 'not sent', because } })
+    Object.assign(trace, { eligible: false, reason: 'does not fit', readings: [] })
+  }
+  run.readings.length = 2
+  run.files.length = 4
+  run.cases[0]!.before = []
+  expect(facts(run)).toContain(`Old build  ${because}\n`)
+})
+
+test.each([
+  ['without the deciding step', undefined, 'Bo'], ['as another person', { as: { Bo: 'Max' } }, 'Max'],
+] as const)('an error %s that came before any step is shown with what was read', (control, changed, person) => {
+  const run = packing()
+  const recording = run.recordings[0]!
+  const read = { as: 'Bo', path: '/lists', role: 'status' } as const
+  const checks = [{ id: 'packets', reading: 'csv', equals: 'Ready' }, { id: 'mails', reading: 'later', equals: 'None' }]
+  Object.assign(recording, { control: changed, readings: { csv: read, later: { ...read, path: '/mail' } }, checks })
+  recording.steps = changed ? [] : [{ as: 'Bo', do: 'request', method: 'POST', path: '/lists', deciding: true }]
+  run.attempts.length = run.readings.length = run.files.length = 0
+  for (const build of ['before', 'after'] as const) {
+    const attempt = { id: build, purpose: build === 'after' ? 'first' as const : build }
+    run.attempts.push({ ...attempt, build, expectation: 'packing', steps: recording.steps.map((_, i) => ({ number: i + 1, result: { outcome: 'done' } })), readings: [] })
+  }
+  for (const id of ['t2', 't3', 't4', 't5']) {
+    const attempt = { id, purpose: 'control', control } as const
+    const build = id === 't2' || id === 't4' ? 'after' : 'before'
+    const trace: Trace = { ...attempt, build, expectation: 'packing', steps: [], readings: [] }
+    run.attempts.push(trace)
+    if (build === 'after') {
+      trace.failures = [{ id: id + '-error', kind: 'response', status: 502, details: 'Bad gateway.', place: '/lists' }]
+      Object.assign(trace, { eligible: false, reason: 'effect unknown' })
+      continue
+    }
+    trace.readings = ['r' + id]
+    run.readings.push({ ...subject, id: 'r' + id, attempt, build, person, place: '/lists', record: '', field: ['status'], state: 'read', value: '"Waiting"' })
+  }
+  run.cases = [{
+    ...subject, answer: 'broken', title: '/lists answered with status 502', failed: 2, tried: 2, old: false, failing: run.builds.after,
+    restsOn: ['t2-error', 't4-error'], before: ['rt3', 'rt5'],
+  }]
+  const output = facts(run)
+  expect(output).toContain(`Steps      1. ${person} reads status on /lists\n`)
+  expect(output).not.toContain('/mail')
+  // When the worker has returned the failed reading, the next page has not been opened.
+  for (const id of ['t2', 't4']) {
+    const attempt = { id, purpose: 'control', control } as const
+    run.attempts.find(t => t.id === id)!.readings.push('r' + id)
+    run.readings.push({
+      ...subject, id: 'r' + id, attempt, build: 'after', person, place: '/lists', record: '', field: ['status'],
+      state: 'not read', reason: 'Bad gateway.',
+    })
+  }
+  expect(facts(run)).toBe(output)
+  recording.steps.unshift({ as: 'Bo', do: 'request', method: 'POST', path: '/prepare' })
+  for (const trace of run.attempts) {
+    for (const step of trace.steps) step.number++
+    trace.steps.unshift({ number: 1, result: { outcome: 'done' } })
+    for (const failure of trace.failures ?? []) failure.step = 1
+  }
+  expect(facts(run)).toContain(`2. ${person} reads status on /lists\n`)
+  expect(facts(run)).not.toContain('/mail')
+})
+
+test.each([
+  ['', undefined], [' without the deciding step', 'without the deciding step'],
+] as const)('the steps of an error%s name the page that was opened at the end only if the error came there', (where, control) => {
+  const run = packing()
+  const recording = run.recordings[0]!
+  const read = { as: 'Bo', role: 'status' } as const
+  recording.steps = [
+    { as: 'Bo', do: 'open', path: '/lists' }, { as: 'Bo', do: 'request', method: 'POST', path: '/samples', deciding: true },
+    { as: 'Bo', do: 'request', method: 'POST', path: '/printer' },
+  ]
+  recording.readings = { same: read, other: { ...read, path: '/stock' } }
+  recording.checks = ['same', 'other'].map(id => ({ id, reading: id, equals: 'Ready' }))
+  run.readings = []
+  run.files = []
+  for (const trace of run.attempts) {
+    const { id, build } = trace
+    const attempt = control ? { id, purpose: 'control' as const, control } : { id, purpose: trace.purpose }
+    Object.assign(trace, attempt, {
+      steps: trace.steps.filter(s => s.number < 4 && (!control || s.number !== 2)), readings: [id + 'same', id + 'other'],
+    })
+    // The attempt goes on beside an error in the background.
+    if (build === 'after') trace.failures = [{
+      id: id + '-error', kind: 'response', status: 502, details: 'Bad gateway.', place: '/logo', step: 1, background: { noRoute: false },
+    }]
+    for (const check of ['same', 'other']) run.readings.push({
+      expectation: 'packing', check, id: id + check, attempt, build, step: 3, person: 'Bo', place: '/stock', record: '', field: ['status'],
+      state: 'read', value: '"Ready"',
+    })
+  }
+  run.cases = [{
+    expectation: 'packing', check: 'same', answer: 'broken', title: '/logo answered with status 502', failed: 2, tried: 2, old: false,
+    failing: run.builds.after, restsOn: ['t1-error', 't2-error'], before: ['t0same', 't3same'],
+  }]
+  expect(facts(run)).toContain(`Steps      1. Bo opens /lists\n        Seen       2 of 2 times${where}\n`)
+  for (const { failures = [] } of run.attempts) for (const failure of failures) failure.step = 3
+  expect(facts(run)).toMatch(/Bo sends POST \/printer\n {19}\d\. Bo reads status on \/stock\n {8}Seen/)
+  // When the last step itself fails, no page is opened after it.
+  for (const trace of run.attempts) if (trace.failures) trace.readings = []
+  run.readings = run.readings.filter(r => r.build === 'before')
+  expect(facts(run)).toMatch(/Bo sends POST \/printer\n {8}Seen/)
 })
 
 test('exact values remain distinct when the counts match, including line endings and long numbers', () => {

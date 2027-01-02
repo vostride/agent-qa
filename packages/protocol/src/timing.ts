@@ -25,6 +25,14 @@ export function stepsIn({ steps, control }: Pick<Recording, 'steps' | 'control'>
   return steps
 }
 
+// The step that switches to the new build, or 0 if an attempt begins with it. A control can leave the update out and never get there.
+export function updateIn(recording: Pick<Recording, 'steps' | 'control'>, control?: Control) {
+  const steps = stepsIn(recording, control)
+  const update = steps.findIndex(s => s.do === 'update') + 1
+  if (update && update !== omittedStep(steps, control)) return update
+  return recording.steps.some(s => s.do === 'update') ? Infinity : 0
+}
+
 // A marker belongs to the action immediately before it. Never reach back across a missing step.
 export function* groups(steps: readonly Step[], omitted = 0) {
   for (let i = 0; i < steps.length;) {
@@ -44,6 +52,8 @@ export function groupKind(group: readonly Step[]) {
 }
 
 export const twoPeople = (steps: readonly Step[], omitted = 0) => groups(steps, omitted).some(group => groupKind(group) === 'two people')
+export const twoPeopleIn = (recording: Recording, control?: Control) =>
+  twoPeople(stepsIn(recording, control), omittedStep(recording.steps, control))
 export const simultaneous = (steps: readonly Step[]) => steps.some(s => when(s) === 'at the same moment')
 
 export const needsOrder = (steps: readonly Step[]) => steps.some((s, i) => when(s) === 'at the same moment' &&

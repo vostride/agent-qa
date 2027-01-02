@@ -18,7 +18,14 @@ export function reproduceFailure(previous: Previous, recording?: Recording) {
   if (!title) return 'Record all the conditions needed to reproduce it.'
   const count = recording && controlCount(recording.steps, { ...previous!, inherited: true }) === 2
     ? 'twice in up to five tries' : 'five times'
-  return `Record a case that reproduces “${title}” ${count} on the failing build.`
+  const only = previous?.crashedIn ? ` So far it came only ${previous.crashedIn}.` : ''
+  return `Record a case that reproduces “${title}” ${count} on the failing build.` + only
+}
+
+export function stillOpen(previous: NonNullable<Previous>) {
+  const { crashTitle, crashedIn, seen, failed, tried } = previous
+  return `“${crashTitle}” came ${seen ?? failed} of ${tried} times ${crashedIn ? crashedIn + ' ' : ''}before this fix. ` +
+    (occasional(previous) ? 'One good replay does not show that this is gone.' : 'No complete replay has shown that this is gone.')
 }
 
 // Whether this control reproduced the failure that another case leaves open. A wrong value can differ with the data of the case.
