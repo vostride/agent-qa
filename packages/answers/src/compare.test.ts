@@ -179,6 +179,61 @@ test('counts copies and keeps the order of unmatched entries on each side', () =
   })
 })
 
+test('an ordered list counts only the extra copies that pushed rows past the old length', () => {
+  const list = { ...check, inOrder: true, equals: [{ bin: '6', full: 'false' }, { bin: '5', full: 'true' }] }
+  const old = before('[{"bin":6,"full":false},{"bin":5,"full":true}]')
+  const extra = { bin: JSON.rawJSON('8'), full: false }
+  const found = read('[{"bin":8,"full":false},{"bin":8,"full":false},{"bin":6,"full":false},{"bin":5.0,"full":true}]')
+  const result = compare(list, found, old)
+  expect(result).toMatchObject({
+    result: 'fail', missing: [], tooMuch: [{ bin: '8', full: false }, { bin: '8', full: false }],
+  })
+  expect(result.rows).toEqual({ missing: [], tooMuch: [extra, extra] })
+  expect(result.limitation).toBeUndefined()
+})
+
+test('ordered rows beyond the old length still distinguish numbers and booleans from text', () => {
+  const list = { ...check, inOrder: true, equals: [['4', 'true'], ['6', 'false']] }
+  const old = before('[[4,true]]')
+  expect(compare(list, read('[[4,true],[6.0,false]]'), old).result).toBe('pass')
+  expect(compare(list, read('[[4,true],["6","false"]]'), old)).toMatchObject({
+    result: 'fail', missing: [['6', false]], tooMuch: [['6', 'false']],
+  })
+})
+
+test('an ordered list with mixed types keeps each position distinct while counting displaced entries', () => {
+  const list = { ...check, inOrder: true, equals: ['7', '7', 'true'] }
+  const old = before('["7",7,true]')
+  expect(compare(list, old).result).toBe('pass')
+  expect(compare(list, read('[7,"7",true]'), old)).toMatchObject({ result: 'fail', missing: [], tooMuch: [] })
+  expect(compare(list, read('[8,"7",7,true]'), old)).toMatchObject({ result: 'fail', missing: [], tooMuch: ['8'] })
+  const longer = { ...list, equals: [...list.equals, '7'] }
+  expect(compare(longer, read('["7",7,true,"7"]'), old).result).toBe('pass')
+})
+
+test('a displaced row keeps a boolean even where the old row had none', () => {
+  const list: Check = { ...check, inOrder: true, equals: [{ bin: '6', full: 'false' }, { bin: '5' }] }
+  const old = before('[{"bin":6,"full":true},{"bin":5}]')
+  const found = read('[{"bin":8},{"bin":6,"full":false},{"bin":5}]')
+  expect(compare(list, found, old)).toMatchObject({ result: 'fail', missing: [], tooMuch: [{ bin: '8' }] })
+})
+
+test('a new row in a mixed ordered list shows unchanged values alike', () => {
+  const equals = [['4', 'true'], ['6', null], ['8', 'false']]
+  const old = before('[[4,true],[6,null]]')
+  const result = compare({ ...check, inOrder: true, equals }, read('[[8,true]]'), old)
+  expect(result.rows).toEqual({ missing: equals, tooMuch: [['8', 'true']] })
+})
+
+test('each copy of a displaced row uses its own expected position', () => {
+  const equals = [['4', 'true'], ['6', null], ['4', 'true']]
+  const old = before('[[4,true],[6,null]]')
+  const found = read('[[8,false],[4,true],[6,null],[4,true]]')
+  expect(compare({ ...check, inOrder: true, equals }, found, old)).toMatchObject({
+    result: 'fail', missing: [], tooMuch: [['8', false]],
+  })
+})
+
 test('cells stay in their own columns, even when they contain a separator', () => {
   const equals = [['sun | sky', 'sea'], ['up', 'down']]
   const other = [['sun', 'sky | sea'], ['down', 'up']]

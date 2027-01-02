@@ -223,14 +223,32 @@ function prepare(check: Equality, actual: Value | undefined, old: Value | undefi
     return value
   }
 
-  if (!check.inOrder && Array.isArray(old) && old.length && Array.isArray(check.equals)) {
+  if (Array.isArray(old) && old.length && Array.isArray(check.equals)) {
     const shape = key(old[0]!, kindOf)
-    if (old.some(item => key(item, kindOf) !== shape)) return mixedList(old, check.equals, actual, convert)
-    return {
-      wanted: check.equals.map(item => convert(item, old[0], true)),
-      found: Array.isArray(actual) ? actual.map(item => convert(item, old[0], false)) : actual,
-      untyped: () => untyped,
+    if (old.every(item => key(item, kindOf) === shape)) {
+      return {
+        wanted: check.equals.map(item => convert(item, old[0], true)),
+        found: Array.isArray(actual) ? actual.map(item => convert(item, old[0], false)) : actual,
+        untyped: () => untyped,
+      }
     }
+    if (!check.inOrder) return mixedList(old, check.equals, actual, convert)
+
+    // Use the expected position of each copy even when an insertion moves it.
+    // The same digits can occur as both a number and text.
+    const positions = new Map<string, { indices: number[], next: number }>()
+    const wanted = check.equals.map((item, i) => {
+      positions.getOrInsertComputed(hint(item), () => ({ indices: [], next: 0 })).indices.push(i)
+      return convert(item, old[i], true)
+    })
+    const found = Array.isArray(actual) ? actual.map((item, i) => {
+      const copies = positions.get(hint(item))
+      const at = copies?.indices[copies.next++] ?? copies?.indices[0] ?? i
+      return convert(item, old[at], false)
+    }) : actual
+    // With no common row type, only the new positions lack a sample altogether.
+    const added = wanted.length > old.length ? new Set(wanted.slice(old.length)) : undefined
+    return { wanted, found, untyped: (row: Value) => added?.has(row) ?? untyped }
   }
   return {
     wanted: convert(check.equals, old, true),
