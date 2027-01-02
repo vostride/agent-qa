@@ -36,13 +36,16 @@ export const boxes = new WeakMap<PageNode, string>()
 
 const fields = ['textbox', 'searchbox', 'combobox', 'listbox', 'spinbutton', 'slider', 'progressbar']
 const entries = new Set(['row', 'listitem', 'article', 'treeitem'])
+// A label can name one of these without being printed in it.
+const named = new Set(['button', 'checkbox', 'radio', 'switch'])
 
 // Adapted from agent-qa 0.3.16, packages/web/src/tree-reader.ts. Keep all roles, even unnamed ones.
 // Read controls in batches so a table of a thousand rows needs no more browser calls than one row.
-async function readTree(page: Page, snapshot: Snapshot[], { base, privateRoles, sections }: ReturnType<typeof pageDetails>,
+async function readTree(page: Page, snapshot: Snapshot[], { base, privateRoles, sections, unprinted }: ReturnType<typeof pageDetails>,
   masked: Set<string>, signal: AbortSignal) {
   const roles = new Set(Iterator.concat(fields, privateRoles))
   const rendered = new Map(sections)
+  const silent = new Set(unprinted)
   const controls = new Map<Role, Control[]>()
   function read(item: Snapshot): PageNode {
     const { name = '', text, children = [], url, box, ...attributes } = typeof item === 'string' ? { role: 'text', text: item } : item
@@ -53,6 +56,7 @@ async function readTree(page: Page, snapshot: Snapshot[], { base, privateRoles, 
       boxes.set(node, key)
       const section = rendered.get(key)
       if (section && !wrappers.has(node.role)) node.lines = section
+      if (named.has(node.role) && silent.has(key)) node.lines = []
       if (roles.has(node.role)) controls.getOrInsertComputed(node.role as Role, () => []).push({ node, box: key })
     }
     if (node.role === 'checkbox' || node.role === 'radio' || node.role === 'switch') node.checked ??= false

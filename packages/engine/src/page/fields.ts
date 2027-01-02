@@ -102,10 +102,15 @@ export function pageDetails(privateInputs: Element[]) {
       }
     }
   }
+  // The accessibility tree looks the same whether a control prints its name or takes it from a label or an input's value.
+  const controls = 'input, button, ' + ['button', 'checkbox', 'radio', 'switch'].map(role => `[role="${role}" i]`).join()
+  const byBox = Map.groupBy(roots.flatMap(root => Array.from(root.querySelectorAll(controls))), boxOf)
+  const unprinted = Array.from(byBox).filter(([, sharing]) => !sharing.some(control => linesOf(control).length)).map(([box]) => box)
   const things = 'input, textarea, button, select, img, svg, canvas, video, iframe, [contenteditable]'
   return {
     base: document.baseURI,
     sections: [...sections],
+    unprinted,
     privateRoles: privateInputs.flatMap(element => element.getAttribute('role')?.toLowerCase().split(/\s+/) ?? []),
     lines,
     empty: !lines.length && !roots.some(root => Array.from(root.querySelectorAll(things))

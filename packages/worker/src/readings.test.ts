@@ -489,6 +489,23 @@ test('a field can repeat a heading that also labels a button', async () => {
   expect(select({ as, role: 'textbox', name: 'Trip' }, view)).toEqual(value('Sunset cruise'))
 })
 
+const over = 'position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;opacity:0'
+test.each([
+  ['checkbox', '<label><input type="checkbox">Weekly summary</label>'],
+  ['switch', '<label for="weekly">Weekly summary</label><button id="weekly" role="switch" aria-checked="true"></button>'],
+  ['submit input', '<p>Weekly summary</p><input type="submit" value="Weekly summary">'],
+  ['button under a file input', `<div style="position:relative;width:fit-content"><button>Weekly summary</button><input type="file" aria-label="Attachment" style="${over}"></div>`],
+])('a %s can repeat the heading above it', async (_, control) => {
+  await using app = await site(`<main><h2>Language</h2><p>English</p>
+    <h2>Weekly summary</h2><p>Sent on Fridays</p>${control}<h2>Theme</h2><p>Dark</p></main>`)
+  const { signal } = new AbortController()
+  await using browser = await start(signal)
+  await using client = await person(browser, { address: app.url, proxy: app.url, signal })
+  const view = await client.open('/settings')
+  expect(select({ as, lines: true, in: { heading: 'Weekly summary' } }, view)).toEqual(value(['Sent on Fridays', 'Weekly summary']))
+  expect(select({ as, lines: true, in: { heading: 'Language' } }, view)).toEqual(value(['English']))
+})
+
 test('an editor prints a line before the heading even when a textarea repeats it afterwards', async () => {
   await using app = await site(`<main><h2>Draft</h2>
     <div role="textbox" aria-label="Preview" contenteditable>Day tours</div><p>Not published</p>
