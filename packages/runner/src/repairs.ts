@@ -200,11 +200,14 @@ export async function replaySaved(restored: Restored, replay: Replay, changed?: 
     // A crash that had the place of its check gets a case of its own once the check fails in another way.
     // One that a correction has inherited is still open where it came from.
     const moved = own?.crash && !own.inherited && !accepted ? { ...own, check } : undefined
+    const together = simultaneous(recording.steps)
     const came = new Set<string | undefined>()
     for (const item of results) {
       const title = crashed(saved, item) ? titleOf(saved, item.restsOn[0]!) : undefined
       if (title) came.add(title)
       const open = crashes.find(c => c.crashTitle === (title ?? item.previous?.crashTitle))
+      // An inconclusive control must not replace the earlier error and its count with a passing reading.
+      if (!together && open && !item.check && !title && item.answer === 'could not check') continue
       // Sharing the accepted value's check would dismiss even a single crash before it gets its own failing build.
       if (title && (open || accepted || (openValue && failingBuild({ ...saved, builds }, item)?.folder === builds.after.folder))) {
         delete item.check
@@ -216,7 +219,7 @@ export async function replaySaved(restored: Restored, replay: Replay, changed?: 
       if (at === undefined) saved.cases.push(item)
       else saved.cases[at] = item
     }
-    if (!came.size && results.some(c => simultaneous(recording.steps) ? c.answer === 'works' : c.tried)) {
+    if (!came.size && results.some(c => together ? c.answer === 'works' : c.tried)) {
       for (const crash of crashes) if (!sometimes(crash)) settled.push(saved.cases[positions.get(crash)!]!)
     }
     // The next repair would only know how the check failed now.

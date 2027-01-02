@@ -1,4 +1,4 @@
-import type { Asked, Recording } from '@vostride/protocol/cases'
+import { effectId, type Asked, type Recording } from '@vostride/protocol/cases'
 import { acceptedCrashes, crashCheck, crashTitle, failedStart } from '@vostride/protocol/crashes'
 import { acceptedValues, byHand, explainedFailure, knownFailure, originalCheck, ownFailure } from '@vostride/protocol/facts'
 import type {
@@ -302,8 +302,13 @@ export function decide(facts: Facts): Verdict {
     const passed = new Map(results.filter(r => r.answer === 'works' && !r.next?.length).map(r => [r.check, r]))
     const corrections = checks.filter(c => c.replaces && passed.has(c.id))
     // The original needs no reader. Once it has met its own crash every time, a correction that missed it is done too.
-    const complete = results.filter(r => r.check && passed.has(r.check) && (!byId.get(r.check)?.replaces ||
-      facts.replacements?.some(v => v.expectation === e.id && v.check === r.check && v.answer === 'whole')))
+    // That also holds for a crash with a case of its own, which a different failure has moved off the check.
+    const complete = results.flatMap(item => {
+      const check = item.check ?? item.previous?.check
+      if (!check || item.answer !== 'works' || item.next?.length) return []
+      return !byId.get(check)?.replaces ||
+        facts.replacements?.some(v => v.expectation === e.id && v.check === check && v.answer === 'whole') ? { item, check } : []
+    })
     // Once a failure is confirmed, the other recordings of the same effect have nothing left to show.
     const confirmed = new Set(results.flatMap(r => {
       const proof = r.answer === 'broken' && r.check && !intended.includes(r.check) && failure(r)
@@ -359,7 +364,12 @@ export function decide(facts: Facts): Verdict {
       const open = openFailure(item)
       // Nothing stands in for a case written by hand that can no longer be played.
       const stays = check?.own && !item.tried
-      if (open && !stays && complete.some(r => original(r.check!) === original(open) && reproduces(r, item))) continue
+      if (open && !stays) {
+        // A crash can name a check that was itself a replacement. A wrong value settles only what it names.
+        const place = (id: string) => item.previous?.crash ? effectId(original(id)) : original(id)
+        const target = place(open)
+        if (complete.some(r => (r.check === target || place(r.check) === target) && reproduces(r.item, item))) continue
+      }
       // A case that never showed what came only sometimes says nothing about it, and neither does another bug.
       // The crash beside a fresh failure has a case of its own, and a correction only goes on with the check that it corrects.
       const prior = item.previous

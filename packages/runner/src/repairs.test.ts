@@ -879,6 +879,54 @@ test('a case that meets its own crash every time leaves nothing to show for a re
   expect((await check([true])).answer).toBe('works')
 })
 
+test('after a different outage, a case that meets its first crash every time still settles it for a replacement', async () => {
+  await using app = await panel()
+  const check = repairs(app)
+  const once = controls(503, true)
+  await check([...crashes, ...once, ...once, ...controls(503), ...once])
+  await check([502])
+  const crash = { check: 'porch', crashTitle: outage.title }
+  expect(await check([true], { corrections: [afterRooms(porchError)] })).toMatchObject({ answer: 'could not check', cases: [
+    { answer: 'could not check', previous: crash }, { check: 'c1', answer: 'could not check' }, { check: 'porch', answer: 'works' },
+  ] })
+  expect(await check([true])).toMatchObject({
+    answer: 'works', gaps: [], cases: [{ answer: 'works', previous: crash }, { check: 'porch', answer: 'works' }],
+  })
+  expect((await check([true])).answer).toBe('works')
+})
+
+test('a reviewed replacement can prove its own intermittent crash fixed after another outage', async () => {
+  await using app = await panel()
+  const check = repairs(app)
+  await check([...crashes, ...controls(true), ...controls(503)])
+  expect((await check([true], { corrections: [afterRooms('porch')] })).answer).toBe('works')
+
+  // Only the case that visits the rooms first meets the new outage.
+  const miss = controls(503, true)
+  const again = await check([true, ...crashes, ...miss, ...miss, ...controls(503), ...miss])
+  expect(again.cases.find(c => c.check === 'c1')).toMatchObject({ title: outage.title, failed: 2, tried: 5 })
+  await check([true, 502, 502])
+  const retry = correction(crashId('c1', outage.title))
+  expect((await check([true], { corrections: [retry] })).answer).toBe('could not check')
+  const fixed = await check([true])
+  expect(fixed.attempts.filter(t => t.check === 'c1' && t.failing === again.builds.after.hash)).toHaveLength(5)
+  expect(fixed).toMatchObject({ answer: 'works', gaps: [] })
+})
+
+test('a case that meets its crash every time settles it after a fix that nobody could compare', async () => {
+  await using app = await panel()
+  const check = repairs(app)
+  const first = await check([...crashes, ...controls(503)])
+  expect(await check([false], { old: ['exit'] })).toMatchObject({ answer: 'could not check', cases: [
+    { answer: 'could not check', previous: { check: 'porch' } }, { check: 'porch', answer: 'could not check', failed: 2 },
+  ] })
+  const fixed = await check([true])
+  expect(fixed).toMatchObject({ answer: 'works', gaps: [], cases: [
+    { answer: 'works', control: 'on the failing build' }, { check: 'porch', answer: 'works' },
+  ] })
+  expect(bugs(fixed, ticketsFor(first)).fixed).toEqual([outage.title])
+})
+
 test.each<[string, Answer[], Answer[], 'whole' | 'missing']>([
   ['has worked after a later failing build', [...controls(true), ...controls(true), ...controls(503)], [true, 503, 503, 503], 'whole'],
   ['nobody has reviewed', [...controls(true), ...controls(503), ...controls(true), ...controls(503)], [true], 'missing'],
@@ -1364,13 +1412,38 @@ test('a good first replay does not hide the error that half a fix has left', asy
   expect(half.cases.filter(c => c.answer === 'broken')).toMatchObject([{ title: gateway.title, failed: 2, tried: 5 }])
 })
 
-test('an occasional error stays open after a fix that shows another one every time', async () => {
+test('after a different outage, an occasional error must still repeat five times on its own build', async () => {
   await using app = await panel()
   const check = repairs(app)
-  await check(crashes)
-  const open = { answer: 'could not check', previous: { crashTitle: outage.title, failed: 2, tried: 5 } }
-  expect((await check([502])).cases).toMatchObject([open, { check: 'porch', title: gateway.title, failed: 2, tried: 2 }])
-  expect(await check([true])).toMatchObject({ answer: 'could not check', cases: [open, { check: 'porch', answer: 'works' }] })
+  const first = await check([
+    ...crashes,
+    503, 503, 503, 503, 502,
+    503, 503, 503, 503, 503,
+  ])
+  const failing = first.builds.after.hash
+  const open = { answer: 'could not check', previous: { crashTitle: outage.title, failed: 2, tried: 5, failing } }
+  const second = await check([502])
+  expect(second.cases).toMatchObject([open, { check: 'porch', title: gateway.title, failed: 2, tried: 2 }])
+  const third = await check([true, 503])
+  expect(third).toMatchObject({ answer: 'could not check', cases: [open, { check: 'porch', answer: 'works', tried: 1 }] })
+  expect(third.attempts.filter(t => t.failing === failing)).toHaveLength(5)
+  expect(render(third)).toContain(`“${outage.title}” came 2 of 5 times before this fix.`)
+  expect(bugs(third, [...ticketsFor(first), ...ticketsFor(second)])).toMatchObject({ fixed: [gateway.title], untried: [outage.title] })
+
+  const fixed = await check([true])
+  expect(fixed.answer).toBe('works')
+  expect(fixed.attempts.filter(t => t.failing === failing)).toHaveLength(5)
+  expect(bugs(fixed, ticketsFor(first)).fixed).toEqual([outage.title])
+})
+
+test('accepting the later error still lets the case prove the first one fixed', async () => {
+  await using app = await panel()
+  const check = repairs(app)
+  const first = await check([...crashes, 503, 503, 503, 503, 503])
+  const second = await check([502])
+  const fixed = await check([true], { decisions: [gateway] })
+  expect(fixed.answer).toBe('works')
+  expect(bugs(fixed, [...ticketsFor(first), ...ticketsFor(second)])).toMatchObject({ fixed: [outage.title], untried: [gateway.title] })
 })
 
 test('an accepted response cannot confirm a different error seen once or clear it on the next repair', async () => {

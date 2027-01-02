@@ -172,13 +172,12 @@ export function assess(subject: RecordedCase, facts: Facts): { cases: Case[], ne
   const effects = recording.checks.filter(c => !c.given)
   const studies = effects.map(check => study(check, data, subject))
   const hasFailure = studies.some(s => s.failures.length)
-  // A crash beside a wrong value has its own failing build and release. Only the five fresh passes are shared.
-  const first = effects[0]!
+  const { check: first, source: primary } = studies[0]!
   const separate = subject.previous?.values().filter(p => p.check).toArray() ?? []
   // A confirmed crash can return alongside a readable value, even if the original now fails too.
   const withReturned = (t: Trial) => ({ ...t, crashes: [...t.crashes, ...data.recurring.get(t.trace.id) ?? []] })
   const errors = fresh.map(withReturned).map(t => ({ ...t, crash: t.crashes.find(c => !c.accepted) ?? t.crashes[0] }))
-  const own = subject.previous?.get(first.id)?.crashTitle
+  const own = primary.previous?.crashTitle
   const titles = errorTitles(errors, own, separate.map(p => p.crashTitle))
   if (titles.length) {
     // What the page shows still counts beside an error that came back, unless that error had the place of the check.
@@ -187,8 +186,12 @@ export function assess(subject: RecordedCase, facts: Facts): { cases: Case[], ne
     // The original shows it beside its readings, so it says nothing about another error.
     const before = data.before.map(withReturned)
     studies.push(...titles.map(title => study(first, { ...data, fresh: errors, before }, subject, title)))
-  } else if (together && studies[0]!.source.tried === 5 && !studies[0]!.source.failed) {
-    studies.push(...separate.filter(intermittentCrash).map(p => study(first, data, subject, undefined, p)))
+  } else if (!primary.failed && primary.tried >= (together ? 5 : 1)) {
+    // The same recording can test different builds or release orders. Failures seen together still need separate cases.
+    for (const prior of separate.filter(intermittentCrash)) {
+      if (!together && (prior.seen || prior.failing === primary.previous?.failing)) continue
+      studies.push(study(first, data, subject, undefined, prior))
+    }
   }
   const blocked = studies.every(s => s.issue) || data.before.some(t => t.problem?.reason === 'no way to try it')
   const pairs = !together ? nextPairs(studies, data) : blocked ? [] :
