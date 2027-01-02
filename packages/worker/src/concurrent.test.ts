@@ -53,9 +53,9 @@ const site = createServer(async (request, response) => {
   if (path === '/labels') return response.end('<label>Caption<input oninput="save()"></label><button onclick="preview()">Mark</button>' +
     '<table><tr><th>Print</th><th>Stage</th></tr><tr><td>Sample</td><td>New</td></tr></table>' +
     '<script>let typed;function save() {clearTimeout(typed);typed = setTimeout(() => fetch("/caption", {method:"PUT"}), 300)}' +
-    'function preview() {fetch("/preview");fetch("/usage", {method:"POST", body:"mark"});' +
+    'function preview() {fetch("/preview");fetch("/usage", {method:"POST", headers:{"Next-Action":"60b7e2"}, body:"mark"});' +
     'fetch("/graph", {method:"POST", body:JSON.stringify({query:"{ stages { name } }"})});setTimeout(mark, 550)}' +
-    'async function mark() {const reply = await fetch("/label", {method:"POST"});' +
+    'async function mark() {const reply = await fetch("/label", {method:"POST", body:JSON.stringify({query:"mutation { mark { stage } }"})});' +
     'const row = document.querySelector("table").insertRow();row.insertCell().textContent = await reply.text();' +
     'row.insertCell().textContent = "Added"}</script>')
   if (path === '/label') {
@@ -201,7 +201,8 @@ test('two slow submissions keep separate private inputs, named results, saved ro
     expect(marked).toMatchObject({
       outcome: 'done', made: { [name]: row }, scan: { as, state: 'complete' },
       sent: [
-        { method: 'GET', path: '/preview', kind: 'request' }, { method: 'POST', path: '/usage', kind: 'write' }, { method: 'POST', path: '/label', kind: 'write' },
+        { method: 'GET', path: '/preview', kind: 'request' }, { method: 'POST', path: '/usage', kind: 'write', name: '60b7e2' },
+        { method: 'POST', path: '/label', kind: 'write', name: '/mark' },
       ],
     })
     expect(await trial.read({ as, result, field: 'loaded' })).toMatchObject({ value: 'false', kept: marked.kept })

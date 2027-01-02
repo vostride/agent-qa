@@ -27,6 +27,8 @@ async function trials(setup: Setup, saved: Evidence, subject: Subject, player: t
   const optionKeys = new Map<StepResult, string[]>()
   const chosen = new Map<string, Set<string>>()
   const requested = new Map<string, Order>()
+  // Paths from the worker can guide a fresh attempt at this recording, but never belong in the saved evidence.
+  const competing = new Map<string, Set<string>>()
   for (;;) {
     const absentBefore = new Set(attempts.values().filter(trace => {
       if (trace.build !== 'before' || trace.purpose === 'look' || !recording.checks.some(c => c.id === trace.check)) return false
@@ -46,7 +48,7 @@ async function trials(setup: Setup, saved: Evidence, subject: Subject, player: t
     const batch = next.filter(item => 'purpose' in item)
     if (!batch.length) return cases
 
-    const results = await Promise.allSettled(batch.map(request => player({ ...setup, ...request, recording, signal, optionKeys })))
+    const results = await Promise.allSettled(batch.map(request => player({ ...setup, ...request, recording, signal, optionKeys, competing })))
     for (const [i, result] of results.entries()) {
       if (result.status === 'rejected') continue
       const { trace } = result.value

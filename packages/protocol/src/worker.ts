@@ -136,7 +136,7 @@ const [done, notSent, unknown] = StepResult.options
 const transient = {
   optionKeys: z.array(z.string()).optional(),
   sent: z.array(z.strictObject({
-    method: text, path: z.string().startsWith('/'), kind: z.enum(['document', 'write', 'request']),
+    method: text, path: z.string().startsWith('/'), kind: z.enum(['document', 'write', 'request']), name: z.string().optional(),
     // The page left a write before its answer came.
     givenUp: z.literal(true).optional(),
   })).optional(),

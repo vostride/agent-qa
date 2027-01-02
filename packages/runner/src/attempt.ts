@@ -25,6 +25,7 @@ type Options = {
   worker: Pick<Worker, 'call' | 'pairs'>
   signal: AbortSignal
   optionKeys?: Map<StepResult, string[]>
+  competing?: Map<string, Set<string>>
   build: Build
   failing?: string
 } & Omit<Trial, 'id'> & (
@@ -336,7 +337,10 @@ export async function openAttempt(options: Options) {
     const people = steps.map(input => input.step)
     // If one of them can't sign in, neither may act.
     await worker.call(prepare, { attempt: id, people: [people[0]!.as, people[1]!.as] }, signal)
-    const { begin, finish, result } = connections.meet(people, release, signal)
+    // Another visit can do something else at the same number.
+    const key = JSON.stringify([build, failing, control, number, inputs.map(input => input.step)])
+    const targets = options.competing?.getOrInsertComputed(key, () => new Set<string>())
+    const { begin, finish, result } = connections.meet(people, release, signal, targets)
     worker.pairs.set(id, begin)
     const results = await Promise.all(steps.map(async (input, i): Promise<Reply> => {
       let result
@@ -359,7 +363,7 @@ export async function openAttempt(options: Options) {
     worker.pairs.delete(id)
     if (results.every(reply => !reply.result)) signal.throwIfAborted()
     const replies = results.flatMap(({ result }) => result?.outcome === 'done' ? [result] : [])
-    if (replies.length === 2) return { results, timing: met(await result, people, replies) }
+    if (replies.length === 2) return { results, timing: met(await result, people, replies, targets) }
     // An action that ended by itself can leave a request without an answer, so take only what is known already.
     const outcome = await Promise.race([result, undefined])
     return { results, unmet: outcome && 'details' in outcome ? outcome : undefined }

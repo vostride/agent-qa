@@ -75,8 +75,8 @@ function setup(release?: Parameters<typeof meeting>[0]) {
     }
   }
 
-  function begin(actions: Parameters<typeof proxy.meet>[0] = clicks, order: 'forward' | 'reverse' = 'forward') {
-    const group = proxy.meet(actions, order, controller.signal)
+  function begin(actions: Parameters<typeof proxy.meet>[0] = clicks, order: 'forward' | 'reverse' = 'forward', targets?: Set<string>) {
+    const group = proxy.meet(actions, order, controller.signal, targets)
     for (const { as } of actions) group.begin(as)
     return { ...group, end() {
       for (const { as } of actions) group.finish(as)
@@ -272,6 +272,99 @@ test('pairs successive writes by number, passing through a read before them and 
   ] })
 })
 
+test.each(['forward', 'reverse'] as const)('a retry lets an earlier save finish before releasing the reservations in %s order', async order => {
+  using pair = setup()
+  const { a, b, orders } = pair
+  const targets = new Set(['POST /reserve?id=3'])
+  const group = pair.begin(clicks, order, targets)
+  const update = http('/account', 'name=kit')
+  if (order === 'forward') a.send(save)
+  b.send(update)
+  if (order === 'reverse') a.send(save)
+  await setImmediate()
+  expect(a.sent()).toBe(save.slice(0, -1))
+  expect(b.sent()).toBe(update)
+  expect(orders).toEqual([])
+  b.reply()
+  await setImmediate()
+  b.send(save)
+  await setImmediate()
+  expect(a.sent()).toBe(save.slice(-1))
+  expect(b.sent()).toBe(save)
+  expect(orders).toEqual([order === 'forward' ? ['Rae', 'Kit'] : ['Kit', 'Rae']])
+  a.reply()
+  b.reply(409)
+  await setImmediate()
+  // The two have met. What either page sends afterwards waits no longer than usual.
+  a.send(save)
+  b.send(update)
+  await setImmediate()
+  expect(orders).toHaveLength(2)
+  a.reply(409)
+  b.reply()
+  expect(await group.end()).toMatchObject({ timing: order, requests: [{ path: '/reserve?id=3' }, { path: '/reserve?id=3' }, {}, {}] })
+  // The next try needs the same hint.
+  expect(targets.size).toBe(1)
+})
+
+const paid = (path: string) => http(path, 'paid')
+const mutation = (field: string, name = '') => http('/graphql', JSON.stringify({ query: `mutation ${name} { ${field} { id } }` }))
+const persisted = http('/graphql', JSON.stringify({ operationName: 'Order', extensions: { persistedQuery: { sha256Hash: 'abc' } } }))
+const action = (cart: number, id: string) => http('/carts/' + cart, '["paid"]', fetchHeaders + `Next-Action: ${id}\r\n`)
+const submitted = (cart: number) => http(`/carts/${cart}/order`, 'paid', navigation)
+
+test.each<[what: string, hints: string[], extra: string, order: string, other: string, name?: string]>([
+  ['a cart of their own', ['POST /carts/*/order'], paid('/carts/12/address'), paid('/carts/12/order'), paid('/carts/5/order')],
+  ['one of several carts', ['POST /carts/7/order', 'POST /carts/*/order'], paid('/carts/12/order'), paid('/carts/7/order'), paid('/carts/7/order')],
+  ['an app with a single address', ['POST /graphql#/order'], mutation('saveAddress'), mutation('order'), mutation('order'), '/order'],
+  ['two pages that name the same mutation differently', ['POST /graphql#/order'], mutation('saveAddress'), mutation('order', 'CartOrder'), mutation('order', 'QuickOrder'), expect.stringMatching(/^(Cart|Quick)Order\/order$/)],
+  ['a page that names its mutation and one that does not', ['POST /graphql#/order'], mutation('saveAddress'), mutation('order', 'CartOrder'), mutation('order'), expect.stringMatching(/^(CartOrder)?\/order$/)],
+  ['a persisted operation and its full mutation', ['POST /graphql#Order'], mutation('updateCart', 'SaveAddress'), persisted, mutation('updateCart', 'Order'), expect.stringMatching(/^Order(\/updateCart)?$/)],
+  ['a page that has to send a persisted operation again in full', ['POST /graphql#Order', 'POST /graphql#Order/order', 'POST /graphql#/order'], persisted, mutation('order', 'Order'), mutation('order', 'Order'), 'Order/order'],
+  ['a page with server actions', ['POST /carts/*#60b7e2'], action(12, '60a1f0'), action(12, '60b7e2'), action(5, '60b7e2'), '60b7e2'],
+  ['a form that saves an address by itself', ['POST /carts/*/order'], paid('/carts/12/address'), submitted(12), submitted(5)],
+  ['a page that uses a form for only one of them', ['POST /carts/*/order'], paid('/carts/12/address'), paid('/carts/12/order'), submitted(5)],
+])('a retry brings together two orders from %s', async (_, hints, extra, order, other, name) => {
+  using pair = setup()
+  const { a, b, orders } = pair
+  const group = pair.begin(clicks, 'forward', new Set(hints))
+  b.send(other)
+  a.send(extra)
+  await setImmediate()
+  expect(a.sent()).toBe(extra)
+  expect(b.sent()).toBe(other.slice(0, -1))
+  a.reply()
+  await setImmediate()
+  a.send(order)
+  await setImmediate()
+  expect(a.sent()).toBe(order)
+  expect(b.sent()).toBe(other.slice(-1))
+  expect(orders).toEqual([['Rae', 'Kit']])
+  a.reply()
+  b.reply(409)
+  await setImmediate()
+  // A receipt takes nothing away from the two that met.
+  a.send(paid('/receipt'))
+  await setImmediate()
+  expect(await group.end()).toMatchObject({ timing: 'forward', requests: [{ as: 'Rae', name }, { as: 'Kit', name }] })
+})
+
+test('a retry cannot wait for another write from a person whose step already ended', async () => {
+  using pair = setup()
+  const { a, b } = pair
+  const group = pair.begin(clicks, 'forward', new Set(['POST /reserve?id=3']))
+  const update = http('/account', 'name=kit')
+  b.send(update)
+  await setImmediate()
+  group.finish('Kit')
+  a.send(save)
+  await setImmediate()
+  expect(b.sent()).toBe(update)
+  expect(a.sent()).toBe(save)
+  expect(pair.orders).toEqual([])
+  expect(await group.end()).toMatchObject({ remedy: expect.stringContaining('request step') })
+})
+
 test('who retries after the other person has finished waits for nobody', async () => {
   using pair = setup()
   const group = pair.begin()
@@ -345,7 +438,9 @@ test.each([page, clicks[0]!])('a page loaded by $do cannot time data fetched aft
   })
 })
 
-test.each([undefined, '{"query":"{ stock }"}'])('two opens can meet on a cached page’s first fetch (body: %s)', async body => {
+test.each<[body?: string, name?: string]>([
+  [], ['{"query":"{ stock }"}'], ['{"operationName":"Stock","extensions":{}}', 'Stock'],
+])('two opens can meet on a cached page’s first fetch (body: %s)', async (body, name) => {
   using pair = setup()
   const group = pair.begin([page, { ...page, as: 'Kit' }])
   const data = http('/count', body)
@@ -356,7 +451,7 @@ test.each([undefined, '{"query":"{ stock }"}'])('two opens can meet on a cached 
   await setImmediate()
   pair.a.reply()
   pair.b.reply()
-  expect(await group.end()).toMatchObject({ timing: 'forward', requests: [{ path: '/count' }, { path: '/stock' }] })
+  expect(await group.end()).toMatchObject({ timing: 'forward', requests: [{ path: '/count', name }, { path: '/stock' }] })
 })
 
 test.each([

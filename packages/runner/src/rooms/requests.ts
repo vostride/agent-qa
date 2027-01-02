@@ -5,6 +5,7 @@ export type Exchange = {
   as: string
   method: string
   path: string
+  name?: string
   started: number
   mark: number
   ended?: number
@@ -28,6 +29,7 @@ export function statusIn(bytes: Buffer | string) {
 export type Request = {
   exchange: Exchange
   mode?: string
+  action?: string
   upgrade?: boolean
   bodyAt?: number
   remaining?: number
@@ -42,6 +44,7 @@ function headers(request: Request, text: string) {
   exchange.path = path.replace(/^([^?]*)\?$/, '$1')
   exchange.destination = /^sec-fetch-dest:[ \t]*(\S+)/im.exec(text)?.[1]
   request.mode = /^sec-fetch-mode:[ \t]*(\S+)/im.exec(text)?.[1]
+  request.action = /^next-action:[ \t]*(\S+)/im.exec(text)?.[1]
   request.upgrade = /^upgrade:|^connection:.*\bupgrade\b/im.test(text)
   request.bodyAt = text.length
   const lengths = text.matchAll(/^content-length:[ \t]*(.*)$/gim)

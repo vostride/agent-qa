@@ -184,7 +184,11 @@ vostride holds back the last byte of each request until the app has read the res
 
 Check what holds whoever goes first, such as that exactly one of the two is refused, and not who gets the camera.
 
-Each step of the pair needs a request of its own. That can be a form, a link, a save with Fetch or XHR, or a `request` step. Use `request` steps if one click sends several writes at once, or if a page loads its numbers only after it has opened. An action that sends nothing or uses a live connection leaves the case at **could not check** with the reason.
+Each step of the pair needs a request of its own. That can be a form, a link, a save with Fetch or XHR, or a `request` step. If one click saves a profile before requesting the camera, vostride retries on fresh data to bring the two loan requests together. Only attempts where they met count.
+
+vostride recognizes the two requests by their address. Parts with a digit may differ, as in `/carts/7/order` and `/carts/8/order`. If an app sends everything to one address, the GraphQL mutation or Next.js server action counts too. When one click saves something first, use `request` steps if the addresses differ in another way, such as `/ida/loans` and `/per/loans`, or if only the content tells its two requests apart.
+
+Use `request` steps if the writes cannot be paired, if one click sends several writes at once, or if a page loads its numbers only after it has opened. An action that sends nothing or uses a live connection leaves the case at **could not check** with the reason.
 
 ### A double click
 

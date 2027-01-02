@@ -837,6 +837,20 @@ test('changing the person only has to make the check fail, even if the control u
   expect(parseRun(JSON.stringify(run)).cases).toMatchObject([{ answer: 'works', tried: 5, control: 'as another person' }])
 })
 
+test('a try that misses tells the next one on the same build which writes belong together', async () => {
+  const { run, subject } = example()
+  const signal = new AbortController().signal
+  const cases = await replay(setup(run), run, { ...subject, signal }, async options => {
+    const hints = options.competing!.getOrInsertComputed(options.build, () => new Set())
+    const out = hints.has('PUT /sealed') ? 'pass' : 'miss'
+    hints.add('PUT /sealed')
+    return sample(coupon, options, out, 'p' + run.attempts.length)
+  })
+  expect(cases).toMatchObject([{ answer: 'works', tried: 5 }])
+  expect(run.attempts.filter(t => t.steps.some(s => s.missed)).map(t => t.build)).toEqual(['after', 'before'])
+  expect(JSON.stringify(run)).not.toContain('sealed')
+})
+
 test.each([1, 2])('a missing control at position %i on the original build needs no release', async position => {
   const { run, subject } = example()
   const played: string[] = []

@@ -240,7 +240,7 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
     const who = await client(as)
     if (action.do === 'request') {
       if (tab && tab !== 'main') await tabFor(who, tab)
-      if (timing) await timing.direct(action.method, new URL(action.path, address))
+      if (timing) await timing.direct(action, address)
       let reply
       try {
         reply = await who.request(action, !!timing)

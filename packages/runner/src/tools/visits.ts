@@ -75,6 +75,8 @@ export function visits(options: VisitOptions, original?: Step[]) {
   const traces = new Map<string, Trace>()
   const shown = new Set<string>()
   const reported = new Map<string, string>()
+  // What a pair sent in one visit lets the next one bring the right two requests together.
+  const competing = new Map<string, Set<string>>()
   let current: Attempt | undefined
   let last: Step[] = []
 
@@ -266,7 +268,7 @@ export function visits(options: VisitOptions, original?: Step[]) {
       requireProof(!current, 'End the current visit first.')
       last = []
       const { image, seed, worker } = options
-      current = await openAttempt({ run, image, seed, worker, signal, build: input.build, purpose: 'look', setup })
+      current = await openAttempt({ run, image, seed, worker, signal, build: input.build, purpose: 'look', setup, competing })
       const { trace } = current
       traces.set(trace.id, trace)
       saved.attempts.push(trace)

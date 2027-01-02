@@ -1,13 +1,13 @@
 import { pipeline, Writable, type Duplex } from 'node:stream'
 import type { AppStep } from '@vostride/protocol/cases'
-import { isGraphQLQuery } from '@vostride/protocol/graphql'
+import { changeName, isGraphQLQuery } from '@vostride/protocol/graphql'
 import { requests, type Exchange, type Request } from './requests.ts'
 
 export type Action = Extract<AppStep, { as: string }>
 type Order = 'forward' | 'reverse'
 type End = { connection: Duplex; byte: number }
 type Release = (pair: readonly [End, End], signal: AbortSignal) => Promise<void>
-type Answer = Pick<Exchange, 'as' | 'method' | 'path' | 'destination'> & { status: number }
+type Answer = Pick<Exchange, 'as' | 'method' | 'path' | 'name' | 'destination'> & { status: number }
 type Miss = { details: string; remedy: string }
 export type Result = { timing: Order | 'one request' | 'two requests'; requests: Answer[] } | Miss
 
@@ -16,8 +16,31 @@ function samePath(expected: string, path: string) {
   return pathname + search === path
 }
 
-function isWrite(method: string) {
+export function isWrite(method: string) {
   return method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS'
+}
+
+export function writeKey({ method, path, name }: Pick<Exchange, 'method' | 'path' | 'name'>) {
+  return method + ' ' + path + (name ? '#' + name : '')
+}
+
+// A persisted GraphQL operation omits the field, so its name can stand for the whole mutation. A server that doesn't know it
+// has changed nothing yet. Then the page sends the full text, and that is what has to meet.
+export function operationKey(key: string, known: ReadonlySet<string>) {
+  const named = key.replace(/#.*/, name => name.replaceAll(/\/\w+/g, ''))
+  return !known.has(key) && known.has(named) ? named : key
+}
+
+// The same operation name can be a cache miss for one person and a real write for the other.
+export function lookupKey(as: string, key: string) {
+  return JSON.stringify([as, key])
+}
+
+// Two people can order from carts of their own, such as /carts/7/order and /carts/8/order, and each try can make new IDs.
+// Pages can also have a name of their own for the same GraphQL mutation.
+export function kindOf(key: string) {
+  return key.replace(/[^#]+/, address => address.replaceAll(/[\w.%-]+/g, part => /\d/.test(part) ? '*' : part))
+    .replace(/#.*/, name => name.replaceAll(/\w+\//g, '/'))
 }
 
 function match({ request, person, after }: Candidate, twoOpens: boolean) {
@@ -43,8 +66,8 @@ function match({ request, person, after }: Candidate, twoOpens: boolean) {
   if (isWrite(method)) return 'write'
 }
 
-function queryOnly({ exchange, bodyAt }: Request) {
-  if (exchange.method !== 'POST') return false
+function jsonIn({ exchange, bodyAt }: Request) {
+  if (exchange.method !== 'POST') return ''
   let skip = bodyAt!
   const decoder = new TextDecoder()
   let body = ''
@@ -54,11 +77,11 @@ function queryOnly({ exchange, bodyAt }: Request) {
       continue
     }
     const piece = bytes.subarray(skip)
-    if (!body && !/^[\s{\[]/.test(piece.toString('latin1', 0, 1))) return false
+    if (!body && !/^[\s{\[]/.test(piece.toString('latin1', 0, 1))) return ''
     body += decoder.decode(piece, { stream: true })
     skip = 0
   }
-  return isGraphQLQuery(body + decoder.decode())
+  return body + decoder.decode()
 }
 
 function bodyOf({ bytes }: Exchange) {
@@ -106,17 +129,19 @@ type Hold = {
 }
 
 const tryEach = 'Try an action that sends one request for each person.'
-const tryRequests = 'Use a request step for each person to send just the write that matters.'
+export const tryRequests = 'Use a request step for each person to send just the write that matters.'
 const retry = 'Try the two actions again.'
 
 export function unsent({ as, do: verb }: Action, remedy = tryEach): Miss {
   return { details: as + '’s ' + verb + ' sent no matching HTTP request.', remedy }
 }
 
-function collect(actions: readonly Action[], order: Order, signal: AbortSignal, release: Release) {
+function collect(actions: readonly Action[], order: Order, signal: AbortSignal, release: Release, targets: Set<string>) {
   const people = new Map<string, Person>(actions.map(action => [action.as, { action }]))
   const twice = people.size === 1
   const twoOpens = actions.every(action => action.do === 'open')
+  // An earlier try has shown which writes both send.
+  const guided = targets.size > 0
   const { promise, resolve } = Promise.withResolvers<Result>()
   const answers: Promise<Answer | undefined>[] = []
   const pending = new Set<Candidate>()
@@ -166,12 +191,12 @@ function collect(actions: readonly Action[], order: Order, signal: AbortSignal, 
 
   async function answer({ exchange }: Hold, sent?: Promise<void>) {
     await Promise.all([sent, exchange.settled])
-    const { as, method, path, destination, status } = exchange
+    const { as, method, path, name, destination, status } = exchange
     if (!status || status === 101) {
       miss(as + '’s request received no final HTTP response.')
       return
     }
-    return { as, method, path, destination, status }
+    return { as, method, path, name, destination, status }
   }
 
   function alone() {
@@ -221,6 +246,26 @@ function collect(actions: readonly Action[], order: Order, signal: AbortSignal, 
       else if (people.values().some(p => p.finished)) alone()
       return
     }
+    // A fresh try can let an extra save through while the matching write waits for its partner.
+    if (guided && !twice) {
+      const names = ({ exchange }: Hold) => {
+        const sent = writeKey(exchange)
+        if (targets.has(lookupKey(exchange.as, sent))) return new Set<string>()
+        const key = operationKey(sent, targets)
+        return new Set([key, kindOf(key)])
+      }
+      // A click can save several records of a kind. Then the one that both write to matters more than the others.
+      const wanted = (hold: Hold) => names(hold).intersection(targets).size
+      const lead = wanted(held) - wanted(other)
+      if (lead) {
+        const [keep, pass] = lead > 0 ? [held, other] : [other, held]
+        waiting.set(address, keep)
+        pass.resume(true)
+        if (people.get(pass.exchange.as)!.finished) alone()
+        return
+      }
+      for (const name of names(held).union(names(other))) targets.delete(name)
+    }
     waiting.delete(address)
     if (!waiting.size) clearTimeout(timer)
     const first = actions[order === 'forward' ? 0 : 1]!.as
@@ -245,7 +290,7 @@ function collect(actions: readonly Action[], order: Order, signal: AbortSignal, 
     if (waiting.size) alone()
     void Promise.all(answers).then(requests => {
       if (!requests.every(request => request !== undefined)) return
-      if (!requests.length) return miss('The actions sent no pair of matching HTTP requests.', tryEach)
+      if (!requests.length) return miss('The actions sent no pair of matching HTTP requests.', guided ? tryRequests : tryEach)
       for (const [pair, clicks] of wentOn) {
         if (pair.filter(sent => !refused(sent)).length !== clicks) return competing(person.action)
       }
@@ -299,7 +344,11 @@ function collect(actions: readonly Action[], order: Order, signal: AbortSignal, 
       miss('The end of ' + as + '’s request could not be identified.', tryRequests)
       return
     }
-    if (remaining > 0 || (kind === 'write' && queryOnly(request))) return
+    if (remaining > 0) return
+    const body = jsonIn(request)
+    if (kind === 'write' && isGraphQLQuery(body)) return
+    exchange.name = changeName(body, request.action)
+    // Two clicks of one person do the same, so there the address says enough.
     const address = twice ? method + ' ' + path : ''
     const other = twice ? waiting.get(address) : undefined
     if ((!other && last && last !== after) || (twice && unclear(exchange, unanswered, other))) return competing(action)
@@ -307,7 +356,7 @@ function collect(actions: readonly Action[], order: Order, signal: AbortSignal, 
       // The page behind a form or a script follows the answer, with all that it sends.
       if (!isWrite(method) || last.destination === 'document' || parted) return
       // Only what a page fetches can have a second one. Nobody knows which of several belongs to a request, a form or a link.
-      if (people.values().some(p => p.first?.destination !== 'empty')) {
+      if (!guided && people.values().some(p => p.first?.destination !== 'empty')) {
         miss(as + '’s ' + action.do + ' sent several writes beside a single request.', tryRequests)
         return
       }
@@ -357,9 +406,9 @@ export function meeting(release: Release, exchanges?: Set<Exchange>, mark?: () =
   type Group = ReturnType<typeof collect>
   let current: Group | undefined
 
-  function meet(actions: readonly Action[], order: Order, signal: AbortSignal) {
+  function meet(actions: readonly Action[], order: Order, signal: AbortSignal, targets?: ReadonlySet<string>) {
     current?.cancel()
-    const group = current = collect(actions, order, signal, release)
+    const group = current = collect(actions, order, signal, release, new Set(targets))
     void group.result.then(() => {
       if (current === group) current = undefined
     })

@@ -21,6 +21,9 @@ const save = "send('/borrow', 'camera')"
 const notify = "new BroadcastChannel('news').postMessage('borrow'); "
 const clicks = {
   '/': save,
+  '/member': "if (document.cookie.includes('as=ida')) await send('/rpc', 'address'); await send('/borrow?item=' + crypto.randomUUID(), 'lens')",
+  '/graph': "await send('/rpc', JSON.stringify({ query: 'mutation { saveAddress }' })); await send('/rpc', JSON.stringify({ query: 'mutation { borrow }' }))",
+  '/persisted': "await send('/rpc', JSON.stringify({ operationName: 'Loan', extensions: { persistedQuery: { sha256Hash: 'abc' } } })); await send('/rpc', JSON.stringify({ query: 'mutation Loan { borrow }' }))",
   '/refresh': "await send('/rpc', 'borrow'); await send('/rpc', 'list'); setTimeout(() => send('/rpc', 'list'), 1100)",
   '/live': notify + "socket.send('borrow')",
   '/still': notify + "document.querySelector('p').textContent = 'Soon'",
@@ -93,7 +96,7 @@ async function studio(bank?: string) {
   const worker = opened.use(startWorker(signal))
   const resources = opened.move()
   return {
-    visit: () => openAttempt({ run, image, worker, signal, purpose: 'look', build: 'after', seed: undefined }),
+    visit: (competing?: Map<string, Set<string>>) => openAttempt({ run, image, worker, signal, purpose: 'look', build: 'after', seed: undefined, competing }),
     journal: () => readFile(join(run.folder, 'events.jsonl'), 'utf8'),
     containers: () => docker(['ps', '--all', '--quiet', '--filter', 'label=vostride.run=' + run.folder]),
     [Symbol.asyncDispose]: () => resources.disposeAsync(),
@@ -132,6 +135,47 @@ test.for<Order>(['forward', 'reverse'])('both keep their own step, picture, page
   expect(visit.trace.failures).toMatchObject([{ step: 4, kind: 'response', status: 503, place: '/borrow', kept: ida!.kept }])
   expect(played![0]).not.toHaveProperty('timing')
   expect(await app.journal()).not.toMatch(/"(sent|live)":/)
+})
+
+test('a fresh attempt can pair the loans after one person saves an address', async () => {
+  await using app = await studio()
+  const competing = new Map<string, Set<string>>()
+  async function borrow() {
+    await using visit = await app.visit(competing)
+    await visit.group(both({ do: 'open', path: '/member' }))
+    const result = (await visit.group(click))!.at(-1)!
+    return { result, posts: (await log(visit)).filter(line => line.includes(' POST ')) }
+  }
+  expect(await borrow()).toMatchObject({
+    result: { missed: { remedy: expect.stringContaining('request step') } },
+    posts: ['ida POST /rpc', 'per POST /borrow', 'ida POST /borrow'],
+  })
+  expect(await borrow()).toMatchObject({
+    result: { timing: 'forward' },
+    posts: ['ida POST /rpc', 'ida POST /borrow', 'per POST /borrow'],
+  })
+  expect(await app.journal()).not.toContain('?item=')
+})
+
+test.each([
+  ['/graph', 1, { query: 'mutation { borrow }' }],
+  // The second miss shows that the two hashes went together and only the page had to send its full text.
+  ['/persisted', 2, { operationName: 'Loan', extensions: { persistedQuery: { sha256Hash: 'def' } } }],
+] as const)('a GraphQL request step meets the mutation after the first POST on %s', async (path, misses, body) => {
+  await using app = await studio()
+  const competing = new Map<string, Set<string>>()
+  const request = { as: 'Per', do: 'request', method: 'POST', path: '/rpc', body, when: 'at the same moment' } as const
+  async function borrow() {
+    await using visit = await app.visit(competing)
+    await visit.step({ as: 'Ida', do: 'open', path })
+    const result = (await visit.group([click[0]!, { step: request }]))!.at(-1)!
+    return { result, posts: (await log(visit)).filter(line => line.includes(' POST ')) }
+  }
+  for (let i = 0; i < misses; i++) {
+    expect(await borrow()).toMatchObject({ result: { missed: {} }, posts: ['ida POST /rpc', 'per POST /rpc', 'ida POST /rpc'] })
+  }
+  expect(await borrow()).toMatchObject({ result: { timing: 'forward' }, posts: ['ida POST /rpc', 'ida POST /rpc', 'per POST /rpc'] })
+  expect(await app.journal()).not.toContain('saveAddress')
 })
 
 test('if one of the two can’t sign in, neither acts', async () => {

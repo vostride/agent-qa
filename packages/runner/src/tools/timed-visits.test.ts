@@ -21,6 +21,7 @@ const clicks = {
   '/': "book()",
   '/ask': "if (confirm('Only Friday is left. Book it?')) book()",
   '/next': "say('Loading'); say(await (await fetch('/friday')).text())",
+  '/phone': "if (document.cookie.includes('as=ines')) await fetch('/number', { method: 'POST' }); book()",
   '/still': "say('Soon')",
 }
 const posts = []
@@ -218,6 +219,22 @@ test('two clicks that could not meet stop nothing, but what they show is no proo
   expect(options.assessCase.mock.calls[0]![0].seen).toBeUndefined()
   await ask(tool, 'end', { attempt })
   expect(options.saved.gaps).toEqual([])
+})
+
+test('if one of them saves something first, the next visit brings the two bookings together', async () => {
+  await using options = await kiln()
+  await using tool = await session(options)
+  async function play(steps: Step[]) {
+    const attempt = await tool.begin()
+    const played = await ask(tool, 'act', { steps })
+    await ask(tool, 'end', { attempt })
+    return played.at(-1)
+  }
+  const booked = [...visit('/phone'), ...pair(click)]
+  const post = (path: string) => ({ do: 'request', method: 'POST', path }) as const
+  expect(await play(booked)).toMatchObject({ missed: { details: 'An extra write kept the two matching requests from arriving together.' } })
+  expect(await play([...visit('/phone'), ...pair(post('/number'), post('/book'))])).toMatchObject({ timing: 'forward' })
+  expect(await play(booked)).toMatchObject({ timing: 'forward' })
 })
 
 test('a visit stopped while one of them still waits keeps the answer of the other', async () => {
