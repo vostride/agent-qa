@@ -10,6 +10,7 @@ import { expectations, readExtension, usedBy, useExtension } from './attempt/ext
 import { diagnose } from './attempt/failures.ts'
 import { matches, needsCommand, noCommands, sequence } from './attempt/sequence.ts'
 import { delivered, met, type Timing } from './attempt/timing.ts'
+import { answered, clicked } from './attempt/twice.ts'
 import { sensitive } from './inputs.ts'
 import { openBuild, type ActiveBuild } from './rooms/builds.ts'
 import { DockerError } from './rooms/docker.ts'
@@ -291,6 +292,7 @@ export async function openAttempt(options: Options) {
     if (!result) return lost(input, action, number, reply.error)
     delete result.sent
     delete result.live
+    delete result.unproven
     if (result.optionKeys) {
       options.optionKeys?.set(result, result.optionKeys)
       delete result.optionKeys
@@ -363,6 +365,31 @@ export async function openAttempt(options: Options) {
     return { results, unmet: outcome && 'details' in outcome ? outcome : undefined }
   }
 
+  // The worker makes both clicks in one go and tells about each. Only the second one can name a result.
+  async function twice(action: ReturnType<typeof plan.step>) {
+    if (action.do !== 'click') throw new ReferenceError('Expected a click.')
+    const earlier = new Set(connections.exchanges)
+    const { begin, finish, result } = connections.meet([action, action], 'forward', signal)
+    worker.pairs.set(id, begin)
+    let reply: StepReply
+    try {
+      reply = await worker.call(step, { attempt: id, step: action, timed: true, twice: true }, signal)
+    } finally {
+      worker.pairs.delete(id)
+      finish(action.as)
+    }
+    const { first, ...last } = reply
+    const complete = first && last.outcome === 'done'
+    // An action that ended by itself can leave a request without an answer, so take only what is known already.
+    const outcome = await (complete ? result : Promise.race([result, undefined]))
+    signal.throwIfAborted()
+    const since = connections.exchanges.difference(earlier).values().filter(exchange => exchange.as === action.as)
+    const later = complete ? answered(last, since) : last
+    const results: Reply[] = (first ? [first, later] : [later]).map(result => ({ result }))
+    if (complete && later.outcome === 'done') return { results, timing: clicked(outcome!, action, later) }
+    return { results, unmet: outcome && 'details' in outcome ? outcome : undefined }
+  }
+
   async function group(inputs: Input[], release: Order = 'forward'): Promise<PlayedStep[] | undefined> {
     const { step: input, privateInput } = inputs[0]!
     const number = plan.number(lastStep() ?? 0)
@@ -378,10 +405,6 @@ export async function openAttempt(options: Options) {
       }
     } else {
       ({ kind, actions } = plan.group(inputs.map(input => input.step)))
-      if (kind === 'double click') {
-        interrupt('no way to try it', 'This version can’t play a double click.', 'Repeat the timed actions yourself.')
-        return
-      }
     }
     const first = actions[0]!
     let results: Reply[]
@@ -397,6 +420,7 @@ export async function openAttempt(options: Options) {
       }
       if ('as' in first) beginAction(number)
       if (kind === 'two people') ({ results, timing, unmet } = await together(actions, inputs, release, number))
+      else if (kind === 'double click') ({ results, timing, unmet } = await twice(actions[1]!))
       else if (kind) {
         const steps = actions.map((step, i) => {
           if (!('as' in step) || ofExtension(step) || step.do === 'request' || step.do === 'wait') throw new ReferenceError('Expected a page action.')
@@ -414,6 +438,11 @@ export async function openAttempt(options: Options) {
     }
     const played: PlayedStep[] = []
     for (const [i, reply] of results.entries()) {
+      // Nobody looks at the page between two quick clicks. What went wrong by then belongs to the second one.
+      if (kind === 'double click' && results[i + 1]) {
+        played.push(await save(inputs[i]!.step, number + i, reply.result!))
+        continue
+      }
       const other = actions.at(i - 1)!
       const partner = kind === 'two people' && 'as' in other ? other.as : undefined
       const observed = i === actions.length - 1 && played.every(s => s.result.outcome === 'done') ? timing : undefined
@@ -450,7 +479,7 @@ export async function openAttempt(options: Options) {
     },
     checkGroup(steps: Step[]) {
       try {
-        if (plan.group(steps).kind === 'double click') return 'This version can’t play a double click.'
+        plan.group(steps)
       } catch (error) {
         return error instanceof ReferenceError ? error.message : 'The expanded actions do not fit.'
       }

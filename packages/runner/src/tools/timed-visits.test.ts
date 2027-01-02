@@ -68,6 +68,7 @@ type Action = Step extends infer S ? S extends { as: string } ? Omit<S, 'as' | '
 const pair = (action: Action, other = action) => [{ as: 'Ines', ...action }, { as: 'Olaf', ...other, when }] as Step[]
 const visit = (path: string, other = path) => pair({ do: 'open', path }, { do: 'open', path: other })
 const click = { do: 'click', role: 'button', name: 'Book' } as const
+const twice = (action: Action) => [{ as: 'Ines', ...action }, { as: 'Ines', ...action, when }] as Step[]
 const alerts = { first: { as: 'Ines', role: 'alert' }, second: { as: 'Olaf', role: 'alert' } } as const
 const recording = Recording.parse({
   version: 1, expectation: 'e1', ifBroken: 'Both book the kiln', steps: [...visit('/'), ...pair(click)], readings: alerts,
@@ -172,18 +173,35 @@ test.for<[string, Step[], Step[], string[], number, string, string?]>([
   ['the app asks Ines something', visit('/ask', '/'), pair(click), ['unknown', 'done'], 3, settle(accept), unexpected],
   ['Ines has no button and the app asks Olaf something', visit('/full', '/ask'), pair(click), ['not sent', 'unknown'], 4, settle(accept), unexpected],
   ['two new rows come at once', visit('/jobs'), pair(copy('one'), copy('two')), ['unknown', 'unknown'], 3, settle(), 'Could not identify one new row'],
+  ['the app asks Ines after the first of two quick clicks', visit('/ask').slice(0, 1), twice(click), ['unknown'], 2, settle(accept), unexpected],
   ['the page greets Olaf', visit('/'), visit('/', '/hello'), ['done', 'unknown'], 4, 'Welcome.*'],
 ])('when %s, both results count, nothing follows and the reply says how to go on', async ([, pages, steps, outcomes, stopped, advice, gap]) => {
   await using options = await kiln()
   await using tool = await session(options)
   const attempt = await tool.begin()
   const refused = await refuse(tool, 'act', { steps: [...pages, ...steps, ...pair(click)] })
-  expect(results(refused).map(r => r.outcome)).toEqual(['done', 'done', ...outcomes])
+  expect(results(refused).map(r => r.outcome)).toEqual([...pages.map(() => 'done'), ...outcomes])
   expect(refused).toMatch(new RegExp(`^Stopped at step ${stopped}\\..*${advice}$`, 's'))
   expect(await refuse(tool, 'read', { readings: alerts })).toBe('The visit stopped. End it before starting again.')
   await ask(tool, 'end', { attempt })
   expect(options.saved.gaps).toMatchObject(gap ? [{ reason: 'effect unknown', details: expect.stringContaining(gap) }] : [])
   expect(options.assessVisit).toHaveBeenLastCalledWith(expect.objectContaining({ last: steps, gap: options.saved.gaps[0] }))
+})
+
+test('a double click sends two requests, and without the button the visit goes on', async () => {
+  await using options = await kiln()
+  await using tool = await session(options)
+  const attempt = await tool.begin()
+  const [open] = visit('/')
+  const refused = await refuse(tool, 'act', { steps: [open, ...twice({ ...click, name: 'Cancel' })] })
+  expect(results(refused).map(r => r.outcome)).toEqual(['done', 'not sent'])
+  expect(await ask(tool, 'act', { steps: twice(click) })).toMatchObject([{ number: 3, outcome: 'done' }, { number: 4, outcome: 'done', timing: 'two requests' }])
+  const { first } = await ask(tool, 'read', { readings: { first: alerts.first } })
+  const double = { ...recording, steps: [open, ...twice(click)], readings: { first: alerts.first }, checks: [{ id: 'taken', reading: 'first', equals: 'Taken' }] }
+  await ask(tool, 'expect', { recording: double, seen: { attempt, readings: { first: first.id } } })
+  expect(options.assessCase.mock.calls[0]![0].seen?.recording).toMatchObject({ steps: double.steps, readAfter: { first: 3 } })
+  await ask(tool, 'end', { attempt })
+  expect(options.saved.gaps).toEqual([])
 })
 
 test('two clicks that could not meet stop nothing, but what they show is no proof', async () => {

@@ -67,6 +67,22 @@ test('only the runner receives the transient traffic of a timed input', () => {
   }
 })
 
+test('only a timed click can be a double click, and what the first one did stays out of saved steps', () => {
+  const click = { attempt: 't3', timed: true, twice: true, step: { do: 'click', as: 'Rae', role: 'button', name: 'Buy' } }
+  expect(step.params.parse(onWire(click))).toEqual(click)
+  for (const change of [{ timed: undefined }, { step: { do: 'open', as: 'Rae', path: '/' } }]) {
+    expect(step.params.safeParse({ ...click, ...change }).success).toBe(false)
+  }
+  const sent = [{ method: 'POST', path: '/basket', kind: 'document', givenUp: true }]
+  const first = { outcome: 'done', dialog: { text: 'Buy it now?', answer: 'accept' } }
+  for (const last of [{ outcome: 'done' }, { outcome: 'unknown', because: 'The shop did not answer.' }]) {
+    const reply = { ...last, sent, first, unproven: 'one form' }
+    expect(step.result.parse(onWire(reply))).toEqual(reply)
+    expect(step.result.safeParse({ ...reply, first: { outcome: 'not sent', because: 'The button is off.' } }).success).toBe(false)
+    for (const extra of [{ first }, { unproven: 'one form' }]) expect(StepResult.safeParse({ ...last, ...extra }).success).toBe(false)
+  }
+})
+
 test('only a successful reading carries a JSON value and its exact spelling survives', () => {
   for (const value of ['[]', '""', 'null', 'false', '9007199254740993', '{ "exposure": 1.2300e-33 }', '"x\\r\\ny\\r"']) {
     const reading = { ...result, kept: [], state: 'read', value } satisfies Reading

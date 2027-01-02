@@ -227,15 +227,15 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
     if (action.do === 'click') names.use(reserve('binding', action.makes?.name))
   }
 
-  async function step(action: Action, privateInput?: StepParams['privateInput'], acting?: Timing['acting']): Promise<StepReply> {
+  async function step(action: Action, privateInput?: StepParams['privateInput'], acting?: Timing['acting'], twice?: true): Promise<StepReply> {
     using names = new DisposableStack()
     claim(names, action)
     const timing = acting && requests(acting)
-    const result = await perform(action, privateInput, timing)
+    const result = await perform(action, privateInput, timing, twice)
     return timing ? { ...result, ...timing.evidence } : result
   }
 
-  async function perform(action: Action, privateInput?: StepParams['privateInput'], timing?: ReturnType<typeof requests>): Promise<StepReply> {
+  async function perform(action: Action, privateInput?: StepParams['privateInput'], timing?: ReturnType<typeof requests>, twice?: true): Promise<StepReply> {
     const { as, tab } = action
     const who = await client(as)
     if (action.do === 'request') {
@@ -258,18 +258,18 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
       const until = AbortSignal.any([signal, AbortSignal.timeout(15_000)])
       return keep(who, action, await wait(who, action, until), { until })
     }
-    const input = await pageAction(who, { step: action, privateInput }, timing)
+    const input = await pageAction(who, { step: action, privateInput }, timing, twice)
     return keep(who, action, input.finish())
   }
 
-  async function pageAction(who: Person, { step: action, privateInput }: LateInput, timing?: Timing) {
+  async function pageAction(who: Person, { step: action, privateInput }: LateInput, timing?: Timing, twice?: true) {
     const before = action.do === 'click' && action.makes ? await who.look(action.tab) : undefined
     const rows = before && action.do === 'click' ? rowsBefore(before, action) : undefined
     const unfit = Array.isArray(rows) ? undefined : rows
     const observation: PageObservation = unfit ? { view: before, result: {
       outcome: 'not sent', because: 'Nothing was clicked, because a new row could not be identified: ' + describe(unfit),
       after: pageState(before!), changed: false,
-    } } : await act(who, { ...action, privateInput, timing })
+    } } : await act(who, { ...action, privateInput, timing, twice })
 
     // A held reply can still add the new row or change the form outcome.
     function finish(reply = observation, beforeDelivery?: Look) {

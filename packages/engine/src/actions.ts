@@ -2,20 +2,21 @@ import { addAbortListener } from 'node:events'
 import type { AppStep } from '@vostride/protocol/cases'
 import { downloadStarted, type StepParams, type StepReply, type StepResult } from '@vostride/protocol/worker'
 import { errors, type Dialog, type Download, type ElementHandle, type Page, type Request } from 'playwright-core'
-import { isWrite } from './activity.ts'
+import { isWrite, type Exchange } from './activity.ts'
 import { pageState, tabFor, type Look, type PageNode, type Person } from './context.ts'
 import { all, control, controlChanged, controlTimeout, refusal, unavailable, type Guard, type Previous } from './controls.ts'
 import { boxes } from './look.ts'
 import { afterTyping, privateFields } from './page/fields.ts'
 import { focused, scrollPage, scrollPosition, watchForm } from './page/input.ts'
+import { doubleClick } from './twice.ts'
 
 export { clickable } from './controls.ts'
 
 export type Timing = {
   acting(): Promise<unknown>
-  observe(requests: Iterable<Request>, live: boolean): void
+  observe(requests: Iterable<[Request, Exchange]>, live: boolean): void
 }
-type BrowserStep = Exclude<AppStep, { do: 'wait' | 'request' | 'restart' | 'update' }> & Pick<StepParams, 'privateInput'> & { timing?: Timing }
+type BrowserStep = Exclude<AppStep, { do: 'wait' | 'request' | 'restart' | 'update' }> & Pick<StepParams, 'privateInput' | 'twice'> & { timing?: Timing }
 type FileStep = { do: 'file', link: PageNode, destination: string, tab?: string }
 type Tab = Awaited<ReturnType<typeof tabFor>>
 export type Observation = {
@@ -45,13 +46,17 @@ function without<T>(errors: T[], later: T[], own: T[]) {
 function events(tab: Tab, step: BrowserStep | FileStep, signal: AbortSignal, handles: AsyncDisposableStack) {
   const { page } = tab
   const declared = 'dialog' in step ? step.dialog : undefined
-  let dialog: StepResult['dialog']
+  const dialogs: NonNullable<StepResult['dialog']>[] = []
+  let repeated = false
   let unexpected = false
   let download: Download | undefined
   function answer(prompt: Dialog) {
-    if (!declared || dialog) unexpected = true
-    const answer = unexpected ? 'dismiss' : declared!
-    dialog = { text: prompt.message(), answer }
+    // A page can say that it is still busy when somebody clicks again. An alert leaves no choice, so nobody has to expect it.
+    const told = repeated && prompt.type() === 'alert'
+    if (dialogs.length > (repeated ? 1 : 0) || !declared && !told) unexpected = true
+    // Who clicked twice by mistake turns the second question down.
+    const answer = unexpected || dialogs.length || !declared ? 'dismiss' : declared
+    dialogs.push({ text: prompt.message(), answer })
     void (answer === 'accept' ? prompt.accept() : prompt.dismiss()).catch(() => { unexpected = true })
   }
   function received(file: Download) {
@@ -63,22 +68,27 @@ function events(tab: Tab, step: BrowserStep | FileStep, signal: AbortSignal, han
     page.on('dialog', answer).on('download', received)
     return { [Symbol.dispose]() { page.off('dialog', answer).off('download', received) } }
   }
+  // The journal gets the shared version. A check can read what the page showed unless the input was withheld.
+  function masked(dialog: StepResult['dialog'], shared: boolean) {
+    if (!dialog) return
+    let { text } = dialog
+    for (const value of tab.masked(shared)) text = text.replaceAll(value, '[private]')
+    return { text, answer: dialog.answer }
+  }
   return {
     listen,
-    // The journal gets the shared version. A check can read what the page showed unless the input was withheld.
-    dialog(shared: boolean) {
-      if (!dialog) return
-      let { text } = dialog
-      for (const value of tab.masked(shared)) text = text.replaceAll(value, '[private]')
-      return { text, answer: dialog.answer }
-    },
+    dialog: (shared: boolean) => masked(dialogs.at(-1), shared),
+    // What each of two clicks asked. A single alert that the step doesn't expect is the answer to the second one.
+    both: () => (!declared && dialogs.length === 1 ? [undefined, ...dialogs] : dialogs).map(dialog => masked(dialog, true)),
+    again() { repeated = true },
+    get asked() { return dialogs.length > 0 },
     get unexpected() { return unexpected },
     get download() { return download },
   }
 }
 
 async function submission(tab: Tab, view: Look, element: ElementHandle<Element>,
-  handles: AsyncDisposableStack, network: Activity) {
+  handles: AsyncDisposableStack, network: Activity, twice: boolean) {
   const { requests } = network.step
   const prior = tab.submissions()
   let box: string | undefined
@@ -86,6 +96,8 @@ async function submission(tab: Tab, view: Look, element: ElementHandle<Element>,
   // Count requests at the last submit event. A draft saved on blur can use the
   // same URL and never appear in resource timings if the page ignores the body.
   function submitted(button?: string) {
+    // The first of two clicks can already move the button, such as with a note that the page is busy.
+    if (twice && box) return
     box = button
     earlier = requests.size
   }
@@ -98,7 +110,8 @@ async function submission(tab: Tab, view: Look, element: ElementHandle<Element>,
     const buttons = all(view.tree).filter(n => n.role === 'button' && boxes.get(n) === box).toArray()
     const button = buttons.length === 1 ? buttons[0]!.name : ''
     if (!button.trim()) return
-    const native = tab.submissions() === prior + 1
+    const submissions = tab.submissions() - prior
+    const native = submissions === 1 || twice && submissions === 2
     if (!native && !tab.javaScript) return
     // Keep this submitter even when a later click submits another form. A
     // lookup can still cause the first form's write when its reply arrives.
@@ -106,8 +119,10 @@ async function submission(tab: Tab, view: Look, element: ElementHandle<Element>,
     return (): Form => {
       const replies = requests.keys().drop(start).filter(request => !request.redirectedFrom() &&
         (native ? request.isNavigationRequest() : !request.isNavigationRequest() && isWrite(request.method()))).toArray()
-      if (replies.length !== 1) return
-      let request = replies[0]!
+      const address = (request: Request) => request.method() + ' ' + request.url()
+      // Each of two clicks can send the form, and the page then shows the answer to the second one.
+      if (!replies.length || replies.length > (twice ? 2 : 1) || new Set(replies.map(address)).size > 1) return
+      let request = replies.at(-1)!
       for (let next = request.redirectedTo(); next && next.method() === request.method(); next = request.redirectedTo()) {
         request = next
       }
@@ -119,10 +134,9 @@ async function submission(tab: Tab, view: Look, element: ElementHandle<Element>,
   }
 }
 
-async function send(page: Page, signal: AbortSignal, timeout: number | undefined, step: BrowserStep | FileStep,
+async function send(page: Page, options: { signal: AbortSignal, timeout: number | undefined }, step: BrowserStep | FileStep,
   element?: ElementHandle<Element>, option?: { label: string, value: string }) {
-  signal.throwIfAborted()
-  const options = { signal, timeout }
+  options.signal.throwIfAborted()
   switch (step.do) {
     case 'back': return page.goBack(options)
     case 'reload': return page.reload(options)
@@ -155,8 +169,10 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
   let optionKeys: string[] | undefined
   let network: Activity | undefined
   let formOutcome: (() => Form) | undefined
+  let double: ReturnType<typeof doubleClick> | undefined
   const timing = step.do === 'file' ? undefined : step.timing
-  const begin = () => handles.use(tab.begin(signal, { typing: step.do === 'type', timed: !!timing }))
+  const twice = 'twice' in step && !!step.twice
+  const begin = () => handles.use(tab.begin(signal, { typing: step.do === 'type', timed: !!timing, twice }))
   let waiting = false
   async function startInput(visit: Activity) {
     waiting = true
@@ -187,7 +203,7 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
     const starting = !network
     network ??= begin()
     const form = step.do === 'click' || step.do === 'press'
-      ? await submission(tab, binding?.view ?? before, element!, input, network) : undefined
+      ? await submission(tab, binding?.view ?? before, element!, input, network, twice) : undefined
 
     if (step.do === 'back') {
       // Each tab starts on a blank page, which is not part of the app.
@@ -211,9 +227,13 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
     const stopped = binding?.stopped
     // In a group only a reply that we hold may bring the control back, so don't wait for it until the end of the run.
     const limited = binding && network.timeout === 0
+    const options = { signal: stopped ? AbortSignal.any([signal, stopped]) : signal, timeout: limited ? controlTimeout : network.timeout }
     let failure: unknown
     try {
-      await send(page, stopped ? AbortSignal.any([signal, stopped]) : signal, limited ? controlTimeout : network.timeout, step, element, binding?.option)
+      if (twice) {
+        double = doubleClick(tab, network.step.requests, seen)
+        await double.click(element!, () => ifPresent(binding!.used()), input, options)
+      } else await send(page, options, step, element, binding?.option)
     } catch (error) {
       failure = error
     }
@@ -298,12 +318,19 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
   else if (view && tab.popups() !== popups) result.observed = 'A new tab opened.'
   else if (seen.download) result.observed = downloadStarted
   if (view) {
-    result.after = pageState(view, network?.step.requests)
+    result.after = pageState(view, network?.step.requests, twice)
     result.changed = loaded || before?.text !== view.text
   }
   if (optionKeys) result.optionKeys = optionKeys
+  let dialog = seen.dialog(true)
+  if (double?.over && !seen.unexpected) {
+    const [asked, next] = seen.both()
+    result.first = { outcome: 'done', dialog: asked }
+    result.unproven = double.unproven
+    dialog = next
+  }
   const reply: Observation = {
-    result: { ...result, loaded, scrollBefore, scrollAfter, dialog: seen.dialog(true) }, view, dialogForCheck: seen.dialog(false),
+    result: { ...result, loaded, scrollBefore, scrollAfter, dialog }, view, dialogForCheck: seen.dialog(false),
     requested: network?.step.requested ?? false, live: network?.step.live ?? false,
     // A clock beside the control says nothing about it. Only whether it can be used now counts.
     retryable: result.outcome === 'not sent' && tab.late.waiting &&

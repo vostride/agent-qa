@@ -184,7 +184,23 @@ Check what holds whoever goes first, such as that exactly one of the two is refu
 
 Each step of the pair needs a request of its own. That can be a form, a link, a save with Fetch or XHR, or a `request` step. Use `request` steps if one click sends several writes at once, or if a page loads its numbers only after it has opened. An action that sends nothing or uses a live connection leaves the case at **could not check** with the reason.
 
-For a double click, put the same mark on the second of two identical clicks and leave `deciding` off both. This version checks and saves double clicks and reports **could not check** before sending them.
+### A double click
+
+To check that two quick clicks on Pay charge only once, mark the second of two identical clicks with `"when": "at the same moment"` and leave `deciding` off both. This example assumes that a status on `/payments` shows the number of payments.
+
+```json
+"steps": [
+  { "as": "Ida", "do": "open", "path": "/cart" },
+  { "as": "Ida", "do": "click", "role": "button", "name": "Pay" },
+  { "as": "Ida", "do": "click", "role": "button", "name": "Pay", "when": "at the same moment" }
+],
+"readings": { "payments": { "as": "Ida", "path": "/payments", "role": "status" } },
+"checks": [{ "id": "paid", "reading": "payments", "equals": "1" }]
+```
+
+vostride clicks twice within half a second and lets both requests reach the app together, five times with fresh data. The case passes if the button goes off after the first click or if the server refuses the second request. The report says whether one request or two went out. Without any request that changes data, the result is **could not check**.
+
+If the button asks a question first, give both clicks the same `dialog`. It answers the first question, and a second one is dismissed.
 
 ### An answer that comes late
 

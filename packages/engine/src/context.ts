@@ -3,7 +3,7 @@ import { setTimeout } from 'node:timers/promises'
 import { AppPath, FormFields, type Step } from '@vostride/protocol/cases'
 import { withoutTime } from '@vostride/protocol/worker'
 import { chromium, type Browser, type BrowserContext, type Request as BrowserRequest } from 'playwright-core'
-import { activity, isWrite, type Exchange } from './activity.ts'
+import { activity, isWrite, type Exchange, type Options } from './activity.ts'
 import { readPage } from './look.ts'
 import { interceptInput, saveScroll } from './page/controls.ts'
 import { privateFields, readFields } from './page/fields.ts'
@@ -40,11 +40,16 @@ function resourceFailure(url: URL, method: string, status: number): Failure {
 }
 
 export function pageState({ path, documentNumber, status, empty, scriptErrors, notLoaded }: Look,
-  requests = new Map<BrowserRequest, Exchange>()) {
-  // A held error belongs to the first action, even when the page cancels
-  // the request or opens a new document as soon as it sees the status.
-  const errors = requests.entries().filter(([, { held }]) => held && held.status >= 400)
-    .map(([request, { held }]) => resourceFailure(new URL(request.url()), request.method(), held!.status)).toArray()
+  requests = new Map<BrowserRequest, Exchange>(), twice = false) {
+  // Opening a new page clears the previous page’s errors. Keep a held reply with its action
+  // and a failed save with the double click even when the other save opens the next page.
+  const errors = requests.entries().flatMap(([request, { held, status }]) => {
+    if (held && held.status >= 400) return [resourceFailure(new URL(request.url()), request.method(), held.status)]
+    if (twice && status && status >= 500 && isWrite(request.method()) && !request.isNavigationRequest()) {
+      return [resourceFailure(new URL(request.url()), request.method(), status)]
+    }
+    return []
+  }).toArray()
   if (errors.length) notLoaded = new Map([...notLoaded, ...errors].map(f => [JSON.stringify(f), f])).values().toArray()
   return { path, documentNumber, status, empty, scriptErrors, notLoaded }
 }
@@ -236,7 +241,7 @@ async function newTab(context: BrowserContext, origin: string, javaScript: boole
   return {
     page, signal, javaScript, session, typed,
     late: network.late, onArrival: network.onArrival,
-    begin(until: AbortSignal, options?: { typing: boolean, timed: boolean }) {
+    begin(until: AbortSignal, options?: Options) {
       const visit = network.begin(until, options)
       async function navigate(path: string) {
         until.throwIfAborted()
@@ -247,7 +252,9 @@ async function newTab(context: BrowserContext, origin: string, javaScript: boole
         return response?.status()
       }
       function requests() {
-        return visit.step.requests.keys().filter(request => !request.redirectedFrom() && allowed(new URL(request.url()), origin))
+        // After a double click the next page can give up a save that a 307 or 308 has already sent on to another address.
+        return visit.step.requests.entries().filter(([request]) => allowed(new URL(request.url()), origin) &&
+          (!request.redirectedFrom() || options?.twice && isWrite(request.method())))
       }
       return { ...visit, navigate, requests }
     },

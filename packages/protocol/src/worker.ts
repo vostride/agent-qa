@@ -126,14 +126,22 @@ export function isFormRefusal(page: StepResult['after']) {
   return page?.notLoaded?.some(f => f.kind === 'refused' && f.document)
 }
 
+const [done, notSent, unknown] = StepResult.options
 // Comparison keys and request paths with their queries stay out of saved steps.
 // A page can ask for a path that no case may use, such as one with two slashes at its start.
 const transient = {
   optionKeys: z.array(z.string()).optional(),
-  sent: z.array(z.strictObject({ method: text, path: z.string().startsWith('/'), kind: z.enum(['document', 'write', 'request']) })).optional(),
+  sent: z.array(z.strictObject({
+    method: text, path: z.string().startsWith('/'), kind: z.enum(['document', 'write', 'request']),
+    // The page left a write before its answer came.
+    givenUp: z.literal(true).optional(),
+  })).optional(),
   live: z.literal(true).optional(),
+  // After a double click the reply tells about the second one, and here is the first.
+  first: done.optional(),
+  // Why the two clicks prove nothing even if their requests met.
+  unproven: z.enum(['too slow', 'one form']).optional(),
 }
-const [done, notSent, unknown] = StepResult.options
 export const StepReply = z.discriminatedUnion('outcome', [
   done.extend(transient), notSent.extend(transient), unknown.extend({ ...transient, originalRecords: z.array(text).optional() }),
 ])
@@ -147,8 +155,10 @@ export const step = {
     attempt: Id,
     step: AppStep.refine(action => 'as' in action, 'The runner changes or restarts the build'),
     timed: z.literal(true).optional(),
+    twice: z.literal(true).optional(),
     privateInput,
-  }).refine(({ timed, step }) => !timed || step.do !== 'wait', 'A wait cannot be simultaneous'),
+  }).refine(({ timed, step }) => !timed || step.do !== 'wait', 'A wait cannot be simultaneous')
+    .refine(({ timed, twice, step }) => !twice || timed && step.do === 'click', 'Only a timed click can be a double click'),
   result: StepReply,
 } as const
 export type StepParams = z.infer<typeof step.params>

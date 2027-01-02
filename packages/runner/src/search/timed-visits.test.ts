@@ -243,6 +243,7 @@ describe('a stopped visit with timed actions', () => {
     expect(settles([...visited, click('Ida'), other], { ...slip, visited })).toBe(false)
     const tabs = [...opens, { ...open('Per'), tab: 'another' }]
     expect(settles([...tabs, click('Ida'), { ...borrow, tab: 'another', deciding: true }], { ...slip, visited: tabs })).toBe(false)
+    expect(settles([...opens, click('Ida'), { ...open('Per'), when, deciding: true }], slip)).toBe(false)
     expect(settles([...opens, { ...click('Ida'), deciding: true }], slip)).toBe(false)
     expect(settles([...opens, { ...click('Ida'), deciding: true }, click('Per')], slip)).toBe(false)
   })

@@ -43,3 +43,12 @@ export function watchForm(origin: Element, submitted?: (box?: string) => void) {
   globalThis.addEventListener('beforeunload', stop, true)
   return { stop }
 }
+
+// A busy page hears of a press late, but knows when it was. At the window even a button that is off or covered doesn't hide it.
+export function watchPresses(_: Element, pressed: (time: number) => void) {
+  function press({ isTrusted, timeStamp }: Event) {
+    if (isTrusted) pressed(timeStamp)
+  }
+  globalThis.addEventListener('pointerdown', press, true)
+  return { stop() { globalThis.removeEventListener('pointerdown', press, true) } }
+}

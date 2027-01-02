@@ -13,12 +13,13 @@ export function requests(acting: Timing['acting']) {
   const evidence: Pick<StepReply, 'sent' | 'live'> = { sent }
   const observe: Timing['observe'] = (requests, live) => {
     if (live) evidence.live = true
-    for (const request of requests) {
+    for (const [request, { status, failed }] of requests) {
       const method = request.method()
       // A question can go to the same address as the change, also from another tab.
       if (method === 'POST' && isGraphQLQuery(request.postData() ?? '')) continue
       const kind = request.isNavigationRequest() ? 'document' : isWrite(method) ? 'write' : 'request'
-      sent.push({ method, path: pathOf(new URL(request.url())), kind })
+      const givenUp = isWrite(method) && failed === 'aborted' && !status || undefined
+      sent.push({ method, path: pathOf(new URL(request.url())), kind, givenUp })
     }
   }
   return {

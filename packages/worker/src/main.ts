@@ -73,11 +73,11 @@ const runner = talk({
       return {}
     }),
     handle(prepare, ({ attempt, people }, { signal }) => current(attempt).signIn(people, signal)),
-    handle(step, ({ attempt, step, privateInput, timed }, { signal }) => {
+    handle(step, ({ attempt, step, privateInput, timed, twice }, { signal }) => {
       if (!('as' in step)) throw new Error('Only the runner can change builds')
       const { as } = step
       return current(attempt).order([as], signal, (worker, until) =>
-        worker.step(step, privateInput, timed ? () => runner.call(acting, { attempt, as }, until) : undefined))
+        worker.step(step, privateInput, timed ? () => runner.call(acting, { attempt, as }, until) : undefined, twice))
     }),
     handle(late, ({ attempt, inputs }, { signal }) => current(attempt).order([inputs[0]!.step.as], signal, worker => worker.late(inputs))),
     handle(look, (input, { signal }) => current(input.attempt).order([input.as], signal, worker => worker.look(input))),

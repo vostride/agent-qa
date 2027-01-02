@@ -18,6 +18,7 @@ function traffic() {
   }
 }
 
+export type Options = { typing?: boolean, timed?: boolean, twice?: boolean }
 type Traffic = ReturnType<typeof traffic>
 type Finish = (delivered: boolean, last?: Look) => Promise<Observation>
 
@@ -145,7 +146,7 @@ export function activity(page: Page, session: CDPSession, javaScript: boolean, s
     }
   }
 
-  function begin(until: AbortSignal, { typing, timed }: { typing?: boolean, timed?: boolean } = {}) {
+  function begin(until: AbortSignal, { typing, timed, twice }: Options = {}) {
     const step = collecting ? first! : traffic()
     // A timed input only starts collecting once the runner is ready for it.
     if (!timed) current = step
@@ -161,12 +162,15 @@ export function activity(page: Page, session: CDPSession, javaScript: boolean, s
         const sent = () => step.asked || timed && step.live
         const patience = AbortSignal.timeout(1000)
         while (patient && (typing || !sent()) && !patience.aborted) await setTimeout(20, undefined, { signal: until })
+        // Playwright has waited for the page that one click opens, but not for a second one.
+        while (twice && !javaScript && step.pending.size) await setTimeout(20, undefined, { signal: until })
         await settle(step, until)
       },
       // Aborting a fetch cannot undo a write. A response already waiting in
       // Chromium confirms it, even if the page never gets to see the status.
+      // After two clicks Chromium itself gives up a request for the other one. Only the proxy still hears the answer then.
       unconfirmed: () => step.requests.entries().some(([request, { status, failed, held }]) => isWrite(request.method())
-        ? failed === 'lost' || failed && !status && !held
+        ? failed === 'lost' || failed && !status && !held && !twice
         : failed === 'lost' && request.isNavigationRequest()),
       [Symbol.dispose]() {
         if (!collecting) current = undefined
