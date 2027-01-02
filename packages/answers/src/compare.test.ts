@@ -219,10 +219,43 @@ test('a displaced row keeps a boolean even where the old row had none', () => {
 })
 
 test('a new row in a mixed ordered list shows unchanged values alike', () => {
-  const equals = [['4', 'true'], ['6', null], ['8', 'false']]
-  const old = before('[[4,true],[6,null]]')
-  const result = compare({ ...check, inOrder: true, equals }, read('[[8,true]]'), old)
-  expect(result.rows).toEqual({ missing: equals, tooMuch: [['8', 'true']] })
+  const list = { ...check, inOrder: true }
+  const typed = compare({ ...list, equals: [['4', 'true'], ['6', null], ['8', 'false']] },
+    read('[[8,true]]'), before('[[4,true],[6,null]]'))
+  const number = (digits: string) => JSON.rawJSON(digits)
+  expect(typed.rows).toEqual({
+    missing: [[number('4'), true], [number('6'), null], [number('8'), false]], tooMuch: [[number('8'), true]],
+  })
+  const old = before('[["width",5],["colour","red"],["open",true]]')
+  const mixed = compare({ ...list, equals: [['height', '9'], ['width', '5'], ['colour', 'red'], ['open', 'true']] },
+    read('[["height",8],["colour","red"],["open",true]]'), old)
+  expect(mixed.rows).toEqual({ missing: [['height', '9'], ['width', '5']], tooMuch: [['height', '8']] })
+})
+
+test('an ordered list whose rows hold different types accepts a new or removed row', () => {
+  const list = { ...check, inOrder: true }
+  const old = before('[["width",5],["colour","red"],["open",true]]')
+  const grown = { ...list, equals: [['height', '9'], ['width', '5'], ['colour', 'red'], ['open', 'true']] }
+  expect(compare(grown, read('[["height",9],["width",5],["colour","red"],["open",true]]'), old).result).toBe('pass')
+  expect(compare({ ...list, equals: grown.equals.slice(2) }, read('[["colour","red"],["open",true]]'), old).result).toBe('pass')
+  expect(compare(grown, read('[["height",9],["width","5"],["colour","red"],["open",true]]'), old)).toMatchObject({
+    result: 'fail', missing: [['width', '5']], tooMuch: [['width', '5']],
+  })
+  const twice = { ...list, equals: [['width', '5'], ['width', '5'], ['colour', 'red'], ['open', 'true']] }
+  expect(compare(twice, read('[["width",5],["width",5],["colour","red"],["open",true]]'), old).result).toBe('pass')
+  expect(compare(grown, read('[["height",9],["width","5"],["width",5],["colour","red"],["open",true]]'), old))
+    .toMatchObject({ result: 'fail', missing: [], tooMuch: [['width', '5']] })
+})
+
+test('a new or changed row in an ordered list keeps the types on which the old rows agree', () => {
+  const old = before('[{"bin":6,"note":null,"tags":[1]},{"bin":5,"note":"dry","tags":[]}]')
+  const equals = [{ bin: '7', note: 'wet', tags: ['2'] }, { bin: '6', note: null, tags: ['1'] }]
+  const list = { ...check, inOrder: true, equals }
+  expect(compare(list, read('[{"bin":7,"note":"wet","tags":[2]},{"bin":6,"note":null,"tags":[1]}]'), old).result).toBe('pass')
+  expect(compare(list, read('[{"bin":"7","note":"wet","tags":[2]},{"bin":6,"note":null,"tags":[1]}]'), old).result).toBe('fail')
+  expect(compare(list, read('[{"bin":7,"note":"wet","tags":["2"]},{"bin":6,"note":null,"tags":[1]}]'), old).result).toBe('fail')
+  const settings = { ...check, inOrder: true, equals: [['width', '9'], ['colour', 'red']] }
+  expect(compare(settings, read('[["width","9"],["colour","red"]]'), before('[["width",5],["colour","red"]]')).result).toBe('fail')
 })
 
 test('each copy of a displaced row uses its own expected position', () => {

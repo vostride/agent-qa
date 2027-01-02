@@ -157,6 +157,17 @@ function hint(value: Value) {
   return key(value, v => number.test(text(v)) ? decimal(text(v)) : text(v))
 }
 
+// The types on which all old rows agree, with null where they don't.
+function sharedTypes(rows: Value[]): Value {
+  const known = rows.filter(row => row !== null)
+  const kinds = new Set(known.map(row => kindOf(row) ?? (Array.isArray(row) ? 'list' : 'entry')))
+  if (kinds.size !== 1) return null
+  if (kindOf(known[0])) return known[0]!
+  const fields = Map.groupBy(known.flatMap(row => Object.entries(row as { [key: string]: Value })), ([name]) => name)
+  const shared = [...fields].map(([name, all]) => [name, sharedTypes(all.map(([, value]) => value))] as const)
+  return kinds.has('list') ? shared.map(([, value]) => value) : Object.fromEntries(shared)
+}
+
 type Convert = (value: Value, previous: Value | undefined, expected: boolean) => Value
 
 function mixedList(old: Value[], wanted: Value[], found: Value | undefined, convert: Convert) {
@@ -193,7 +204,7 @@ function mixedList(old: Value[], wanted: Value[], found: Value | undefined, conv
     }),
     found: Array.isArray(found) ? found.map(item => convert(item, groups.get(hint(item))?.[0]?.sample, false)) : found,
     // A new row that matched must not change how we show a missing old row.
-    untyped: (row: Value) => !groups.has(hint(row)),
+    untyped: (row: Value) => !groups.has(hint(row)), mixed: true,
   }
 }
 
@@ -229,31 +240,44 @@ function prepare(check: Equality, actual: Value | undefined, old: Value | undefi
       return {
         wanted: check.equals.map(item => convert(item, old[0], true)),
         found: Array.isArray(actual) ? actual.map(item => convert(item, old[0], false)) : actual,
-        untyped: () => untyped,
+        untyped: () => untyped, mixed: false,
       }
     }
     if (!check.inOrder) return mixedList(old, check.equals, actual, convert)
 
-    // Use the expected position of each copy even when an insertion moves it.
-    // The same digits can occur as both a number and text.
-    const positions = new Map<string, { indices: number[], next: number }>()
+    // A new or removed row moves those after it, so each takes its types from its own old copy.
+    // A changed row has none and uses the old row in its place, unless that one is expected elsewhere.
+    const copies = Map.groupBy(old, hint)
+    const expected = new Set(check.equals.map(hint))
+    const shared = sharedTypes(old)
+    const samples = new Map<string, Value[]>()
+    const unclear = new Set<Value>()
     const wanted = check.equals.map((item, i) => {
-      positions.getOrInsertComputed(hint(item), () => ({ indices: [], next: 0 })).indices.push(i)
-      return convert(item, old[i], true)
+      const id = hint(item)
+      const used = samples.getOrInsertComputed(id, () => [])
+      const changed = i < old.length && !expected.has(hint(old[i]!)) ? old[i] : undefined
+      const sample = copies.get(id)?.[used.length] ?? changed ?? shared
+      used.push(sample)
+      untyped = false
+      const row = convert(item, sample, true)
+      if (untyped) unclear.add(row)
+      return row
     })
-    const found = Array.isArray(actual) ? actual.map((item, i) => {
-      const copies = positions.get(hint(item))
-      const at = copies?.indices[copies.next++] ?? copies?.indices[0] ?? i
-      return convert(item, old[at], false)
+    // The same digits can occur as both a number and text, so several copies go in order.
+    const seen = new Map<string, number>()
+    const found = Array.isArray(actual) ? actual.map(item => {
+      const id = hint(item)
+      const n = seen.get(id) ?? 0
+      seen.set(id, n + 1)
+      const used = samples.get(id) ?? copies.get(id) ?? [shared]
+      return convert(item, used[n < used.length ? n : 0], false)
     }) : actual
-    // With no common row type, only the new positions lack a sample altogether.
-    const added = wanted.length > old.length ? new Set(wanted.slice(old.length)) : undefined
-    return { wanted, found, untyped: (row: Value) => added?.has(row) ?? untyped }
+    return { wanted, found, untyped: (row: Value) => unclear.has(row), mixed: true }
   }
   return {
     wanted: convert(check.equals, old, true),
     found: actual === undefined ? undefined : convert(actual, old, false),
-    untyped: () => untyped,
+    untyped: () => untyped, mixed: false,
   }
 }
 
@@ -295,7 +319,7 @@ function saved(unmatched: Value[]): Entries {
 }
 
 function equals(check: Equality, actual: Value | undefined, old: Value | undefined, result: Comparison, partialPage: boolean) {
-  const { wanted, found, untyped } = prepare(check, actual, old, result)
+  const { wanted, found, untyped, mixed } = prepare(check, actual, old, result)
   result.expected = JSON.stringify(wanted)
   if (found === undefined) return false
   if (!Array.isArray(wanted) || !Array.isArray(found) || !Array.isArray(actual)) return key(wanted) === key(found)
@@ -319,8 +343,8 @@ function equals(check: Equality, actual: Value | undefined, old: Value | undefin
   if (tooMuch.length && missing.some(untyped)) {
     const extra = difference(found, right, left)
     const onlyTypes = new Set(missing.map(v => hint(v))).intersection(new Set(extra.map(v => hint(v))))
-    // In a mixed list some rows have all their types and others none. Then all are shown as text.
-    const alike = (row: Value) => untyped(row) || onlyTypes.has(hint(row)) ? row : asText(row)
+    // In a mixed list some rows have more of their types than others. Then all are shown as text.
+    const alike = (row: Value) => !mixed || onlyTypes.has(hint(row)) ? row : asText(row)
     result.rows = { missing: missing.map(alike), tooMuch: extra.map(alike) }
   } else if (missing.length || tooMuch.length) {
     result.rows = { missing, tooMuch }
