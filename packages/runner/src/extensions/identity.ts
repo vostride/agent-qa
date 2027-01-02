@@ -1,24 +1,30 @@
-export type Subject = {
+import type { Case } from '@vostride/protocol/facts'
+
+export type Recorded = {
+  check: string
+  typed: (string | null)[]
+  sources: string[]
+}
+
+export type Subject = Recorded & {
+  original?: Recorded
   quotation: string[]
   place: string
   address: string
   field: string
   person: string
   action: string
+  inputs: string
   timing?: string
-  // The recording with this check. A repair plays it unchanged, while the ID can stand for something else in another run.
-  check: string
-  typed: (string | null)[]
-  // A decision about occasional errors no longer covers a case that stopped on every attempt.
-  stoppedEveryTime?: boolean
+  command?: string
   // As in git bisect. No build is good if the old one failed as well.
   good?: string
-  bad: string
+  bad: NonNullable<Case['previous']>
 }
 
 export type Identity =
-  | { kind: 'start' }
-  | { kind: 'accessibility', element: string, pages: string[] }
+  | { kind: 'start', bad: string, data?: 'seed' }
+  | { kind: 'accessibility', element: string, pages: string[], bad: string }
   // The title of a crash or an error of the app. Without one the value was wrong.
   | { kind: 'behavior', error?: string, checks: Subject[] }
 
@@ -31,13 +37,25 @@ export function page(address: string) {
 
 const details = ['address', 'field', 'person', 'action'] as const
 
+// An attempt that could not reach a field can hide text that was visible on the other build.
+export function sameRecording(a: Recorded, b: Recorded) {
+  return a.check === b.check && a.sources.some(s => b.sources.includes(s)) &&
+    a.typed.every((text, i) => text === null || b.typed[i] === null || text === b.typed[i])
+}
+
 // Two bugs can break the same sentence on the same page. The one with more in common comes first.
-function similarity(now: Subject, old: Subject) {
-  if (now.timing !== old.timing) return 0
+export function similarity(now: Subject, old: Subject) {
+  if (now.timing !== old.timing || now.command !== old.command) return 0
   // One of them fails on a build where the other one doesn't.
-  if (now.bad === old.good || now.good === old.bad) return 0
-  if (now.check === old.check && now.typed.every((text, i) => text === null || old.typed[i] === null || text === old.typed[i])) return Infinity
+  if (now.bad.failing === old.good || now.good === old.bad.failing) return 0
+  // The same recording can meet several errors, and each of them is a bug of its own.
+  const error = now.bad.crashTitle
+  const sameError = error === old.bad.crashTitle
+  if (sameRecording(now, old)) return sameError ? Infinity : 0
+  if (sameError && (now.original || old.original) && sameRecording(now.original ?? now, old.original ?? old)) return details.length + 1
   if (now.place !== old.place || !now.quotation.some(q => old.quotation.includes(q))) return 0
+  // A different record can change an error's title. At the same address a different title means a different error.
+  if (error && (now.field !== old.field || !sameError && now.address === old.address)) return 0
   return details.filter(key => now[key] === old[key]).length
 }
 
@@ -47,9 +65,7 @@ export function matches(now: Identity, old: Identity) {
     case 'accessibility': return Number(old.kind === 'accessibility' && now.element === old.element)
     case 'behavior': {
       if (old.kind !== 'behavior' || !now.error !== !old.error) return 0
-      const score = Math.max(...now.checks.flatMap(a => old.checks.map(b => similarity(a, b))))
-      // The same recording can meet several errors, and each of them is a bug of its own.
-      return score === Infinity && now.error !== old.error ? 0 : score
+      return Math.max(...now.checks.flatMap(a => old.checks.map(b => similarity(a, b))))
     }
   }
 }

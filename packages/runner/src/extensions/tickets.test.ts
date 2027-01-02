@@ -56,6 +56,7 @@ function scan(people: string[], broken: boolean, text = 'Ready') {
     }
     if (broken) {
       result.answer = 'broken'
+      result.builds.after.hash = 'c'.repeat(64)
       result.errors ??= []
       result.errors.push({ scan: 'scan-after' + as, before: 'scan-before' + as, violation: 0 })
     }

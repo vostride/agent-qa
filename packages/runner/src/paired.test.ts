@@ -170,11 +170,26 @@ test('a passing primary cannot close a ticket without the other result', () => {
   expect(bugs(repaired, known).untried).toEqual(['pass'])
 })
 
-test('a ticket closes with a correction that takes in the second person or leaves one out', () => {
+test('an independent search can prove the same two readings in either order', () => {
+  const known = [{ id: 'pass', open: true, identity: bugs(study(true)).found[0]!.identity }]
+  const fix = study(false, { ...check, id: 'reversed', reading: 'sheet', or: 'api' })
+  expect(bugs(fix, known).proof.get('pass')).toEqual(['try0-csv', 'try2-csv'])
+  for (const reading of fix.readings) {
+    if (reading.person === 'Noa') reading.place = 'GET /pass?other'
+  }
+  expect(bugs(fix, known).untried).toEqual(['pass'])
+})
+
+test('a ticket closes with a reviewed correction that takes in the second person or leaves one out', () => {
   const alone: Check = { id: 'jin', reading: 'sheet', says: 'Transferred' }
   for (const [first, better] of [[alone, check], [check, alone]] as const) {
     const known = [{ id: 'pass', open: true, identity: bugs(study(true, first)).found[0]!.identity }]
-    expect(bugs(study(false, { ...better, replaces: first.id }, first), known).fixed).toEqual(['pass'])
+    const fix = study(false, { ...better, replaces: first.id }, first)
+    expect(bugs(fix, known).fixed).toEqual([])
+    fix.replacements = [{ expectation: entry.id, check: better.id, answer: 'whole', why: 'The same transfer is checked.' }]
+    expect(bugs(Run.parse(fix), known).fixed).toEqual(['pass'])
+    fix.cases[0]!.before = []
+    expect(bugs(fix, known).fixed).toEqual([])
   }
 })
 

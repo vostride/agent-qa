@@ -12,6 +12,7 @@ import { render } from '../report.ts'
 import { docker, remove as removeContainer } from '../rooms/docker.ts'
 import { reap } from '../rooms/owner.ts'
 import { loadRun } from '../store.ts'
+import { bugs } from './bugs.ts'
 
 const webhook = await readFile(new URL('../../../../examples/webhooks.ts', import.meta.url), 'utf8')
 const request = 'Each new issue sends one notification.'
@@ -159,6 +160,8 @@ test('a second webhook after 300 ms breaks the check, and the repair replays bef
   expect(second.code, second.output + second.progress).toBe(0)
   const repaired = await loadRun(second.folder)
   expect(repaired.cases).toMatchObject([{ answer: 'works', previous: { answer: 'broken', actual: [row, row] } }])
+  const known = bugs(broken).found.map(({ identity }) => ({ id: 'duplicate', open: true, identity }))
+  expect(bugs(repaired, known).proof.get('duplicate')).toEqual(repaired.cases[0]!.restsOn)
   expect(second.output).toContain('With the bug 2 rows, now 1 row')
   const beforeSearch = await readFile(second.firstSession, 'utf8')
   for (const reading of repaired.readings) expect(beforeSearch).toContain(reading.id)
