@@ -16,23 +16,38 @@ export const controlTimeout = 5000
 export const controlChanged = { because: 'The control or its record changed before the action.' }
 
 // What the pointer has brought into view and what it has hidden.
-type Effect = { shown: string, hidden: string }
+type Change = { shown: string, hidden: string }
+type Effect = { name: Change, row: Change }
 
-// Any other word that came or went is a change of the page, such as "15 left" in place of "5 left".
-function explains({ shown, hidden }: Effect, before: string, after: string) {
+// A hint can put an arrow right next to a name. Keep numbers like "12" whole.
+function words(text: string): string[] {
+  return text.match(/[\p{L}\p{M}\p{N}]+|\S/gu) ?? []
+}
+
+// A visible word can account for only one change. "Free today" beside the
+// button cannot also explain "Free" becoming "Free today" in the row.
+function explains({ shown, hidden }: Change, before: string, after: string) {
+  const added = words(shown)
+  const removed = words(hidden)
+  const remaining = words(after)
   let from = 0
-  let extra = ''
-  for (const word of before.split(' ')) {
-    const at = after.indexOf(word, from)
+  for (const word of words(before)) {
+    const at = remaining.indexOf(word, from)
     if (at === -1) {
-      if (!hidden.includes(word)) return false
-      continue
+      const gone = removed.indexOf(word)
+      if (gone === -1) return false
+      removed.splice(gone, 1)
+    } else {
+      remaining.splice(at, 1)
+      from = at
     }
-    extra += ' ' + after.slice(from, at)
-    from = at + word.length
   }
-  extra += ' ' + after.slice(from)
-  return extra.split(' ').every(word => shown.includes(word))
+  for (const word of remaining) {
+    const at = added.indexOf(word)
+    if (at === -1) return false
+    added.splice(at, 1)
+  }
+  return true
 }
 
 // Adapted from agent-qa 0.3.16's strict-match and binding checks.
@@ -40,11 +55,11 @@ function same(a: PageNode, b: PageNode, effect?: Effect | 'unknown') {
   if (a.role !== b.role || a.url !== b.url || a.headings.length !== b.headings.length) return false
   // Until the browser has compared the row, the name can only have more words.
   if (effect === 'unknown') return explains({ shown: b.name, hidden: '' }, a.name, b.name)
-  const known = effect
-  function agrees(before?: string, after?: string) {
-    return before === after || !!known && before !== undefined && after !== undefined && explains(known, before, after)
+  function agrees(change: Change | undefined, before?: string, after?: string) {
+    return before === after || !!change && before !== undefined && after !== undefined && explains(change, before, after)
   }
-  return agrees(a.name, b.name) && agrees(a.record, b.record) && a.headings.every((heading, i) => agrees(heading, b.headings[i]))
+  return agrees(effect?.name, a.name, b.name) && agrees(effect?.row, a.record, b.record) &&
+    a.headings.every((heading, i) => agrees(effect?.row, heading, b.headings[i]))
 }
 
 function select(view: Look, target: Action | PageNode) {

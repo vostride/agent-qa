@@ -34,7 +34,7 @@ export function interceptInput() {
   }
 }
 
-type Part = { text: string, visible: boolean, otherControl?: string, generated?: boolean }
+type Part = { text: string, words: string, visible: boolean, otherControl?: string, generated?: boolean }
 type Binding = { record: string, attributes: string, appearance: string, parts: Part[] }
 
 // Even on a pinned element, the last pointer move can change what row it acts on.
@@ -57,26 +57,33 @@ export function guardBinding(element: Element, { coveredBy, previous }: {
   }
 
   const controls = 'button, a[href], [role="button"], [role="link"]'
-  function part(node: Element, text: string): Part {
+  function part(node: Element, text: string, words = text): Part {
     const control = node.closest(controls)
     return {
-      text, visible: node.checkVisibility({ visibilityProperty: true }),
+      text, words, visible: node.checkVisibility({ visibilityProperty: true }),
       // With everything it says, because a control that is already there must not get another name.
       otherControl: control && !control.contains(element)
         ? JSON.stringify([control.textContent, [control, ...control.querySelectorAll('*')].flatMap(facts)], normalize) : undefined,
     }
   }
 
+  function labelsOf(node: Element) {
+    return [
+      ...(node.ariaLabelledByElements ?? []).map(label => label.textContent),
+      node.getAttribute('aria-label'), node.getAttribute('alt'),
+      // Beside text a title is only a tooltip.
+      !node.textContent.trim() && node.getAttribute('title'),
+    ].filter(Boolean)
+  }
+
   // Icons, fields and links say more than their visible text.
   function facts(node: Element) {
     const field = node instanceof HTMLInputElement || node instanceof HTMLSelectElement || node instanceof HTMLTextAreaElement
     return [
-      ...(node.ariaLabelledByElements ?? []).map(label => label.textContent),
-      ...['role', 'aria-label', 'aria-checked', 'aria-disabled', 'aria-level', 'alt'].map(name => node.getAttribute(name)),
+      ...labelsOf(node),
+      ...['role', 'aria-checked', 'aria-disabled', 'aria-level'].map(name => node.getAttribute(name)),
       ...['href', 'action', 'formaction'].map(name => address(node, name)),
       node instanceof SVGSVGElement && node.textContent,
-      // Beside text a title is only a tooltip.
-      !node.textContent.trim() && node.getAttribute('title'),
       // Many pages write a new token into a hidden field each time.
       field && node.type !== 'hidden' && node.value,
       node instanceof HTMLInputElement && node.checked,
@@ -85,7 +92,8 @@ export function guardBinding(element: Element, { coveredBy, previous }: {
 
   function details(node: Element) {
     const found = facts(node)
-    return found.length || node.matches(controls) ? [part(node, JSON.stringify(found, normalize))] : []
+    // Check addresses and field values here, but only labels can add words to the reading.
+    return found.length || node.matches(controls) ? [part(node, JSON.stringify(found, normalize), labelsOf(node).join(' '))] : []
   }
 
   function normalize(_: string, value: unknown) {
@@ -256,7 +264,6 @@ export function guardBinding(element: Element, { coveredBy, previous }: {
   // The words that have come into view since the first description, and those that made room for them.
   function effect() {
     stale()
-    const [before, after] = [initial, original].map(binding => binding?.parts.filter(part => part.visible).map(part => part.text) ?? []) as [string[], string[]]
     function without(texts: string[], others: string[]) {
       const rest = [...others]
       return texts.filter(text => {
@@ -265,7 +272,16 @@ export function guardBinding(element: Element, { coveredBy, previous }: {
         return at === -1
       }).join(' ')
     }
-    return { shown: without(after, before), hidden: without(before, after) }
+    function change(includeOthers: boolean) {
+      function words(binding?: Binding) {
+        return binding?.parts.filter(part => part.visible && part.words && (includeOthers || !part.otherControl)).map(part => part.words) ?? []
+      }
+      const before = words(initial)
+      const after = words(original)
+      return { shown: without(after, before), hidden: without(before, after) }
+    }
+    // Another button can add to the row's text but not to the name of this button.
+    return { name: change(false), row: change(true) }
   }
   // Leaving the previous control can change a destination before pointerover.
   // Only the appearance of the row can be attributed to the pointer.

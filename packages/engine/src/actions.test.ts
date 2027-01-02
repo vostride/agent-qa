@@ -548,6 +548,21 @@ test.each([
   expect(requests).toEqual(['/juniper'])
 })
 
+test.each(['Read now', 'Read more'])('a hint makes Read into Read more beside a new %s button', async other => {
+  const requests: string[] = []
+  await using app = await site((path, response) => {
+    if (path !== '/') requests.push(path)
+    response.end(`<style>tr:not(:hover) .more { display: none }</style><table><tr><td>Note 2<td>
+      <button onclick="location.href='/note'">Read<span class="more"> more</span></button>
+      <button class="more" onclick="location.href='/other'">${other}</button></table>`)
+  })
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  const { result } = await act(client, { ...button, name: 'Read', in: { record: 'Note 2' } })
+  expect(requests).toEqual(other === 'Read more' ? [] : ['/note'])
+  expect(result.outcome).toBe(other === 'Read more' ? 'not sent' : 'done')
+})
+
 test('a list redrawn under the pointer can show a button in place of a date', async () => {
   const requests: string[] = []
   await using app = await site((path, response) => {
@@ -583,14 +598,19 @@ test.each([
   ["state.textContent = '15 left'", '5 left'],
   ['warning.hidden = false', 'Open'],
   ['first.remove()', 'Free'],
-])('a button shown on hover does not hide a change since the first reading (%s)', async (change, state) => {
+  ['first.remove()', 'Free', '<a href="/tickets/12/edit">Edit</a>'],
+  ['first.remove()', 'Free', '<button>Show 2 files</button>'],
+  ['warning.hidden = false', 'Free', '<button>Notify</button>'],
+  ["state.textContent = 'Paid today'", 'Paid', '<a href="/today">Edit</a>'],
+  ["state.textContent = 'Free today'", 'Free', '<span>Free today</span>'],
+])('showing another action or hint cannot hide a change since the first reading (%#)', async (change, state, more = '<button>Move</button>') => {
   const requests: string[] = []
   await using app = await site((path, response) => {
     if (path !== '/') requests.push(path)
     response.end(`<style>li:not(:hover) .more { visibility: hidden } li > button:first-of-type { float: right }</style><ul>
       <li id="first">Ticket 1 <span id="warning" hidden>Not </span><span id="state">${state}</span>
-        <button onclick="location.href='/1'">Reserve</button> <button class="more">Move</button></li>
-      <li>Ticket 12 Free <button onclick="location.href='/12'">Reserve</button> <button class="more">Move</button></li></ul>`)
+        <button onclick="location.href='/1'">Reserve</button> <span class="more">${more}</span></li>
+      <li>Ticket 12 Free <button onclick="location.href='/12'">Reserve</button> <span class="more">${more}</span></li></ul>`)
   })
   await using client = await person(browser, app.settings)
   await client.open('/')
