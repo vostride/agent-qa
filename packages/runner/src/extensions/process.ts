@@ -36,8 +36,10 @@ export function startExtension({
   container, name, host, handlers, role, signal, environment, privateValues = new Set<string>(), failed = `The extension “${name}” failed.`,
 }: Options) {
   const variables = Object.entries({ ...environment, NODE_OPTIONS: '', TZ: 'UTC' }).flatMap(([key, value]) => ['--env', `${key}=${value}`])
+  // In a test made-up data is the same each time. After a run the same random name could replace the report before.
+  const seed = role === 'after' ? [] : ['--random-seed=1']
   const child = spawnDocker(['exec', '--interactive', ...variables, container, '/bin/sh', '-c', 'exec "$@" 3>&1 1>&2', 'sh',
-    '/usr/local/bin/node', '--random-seed=1', '--enable-source-maps', `${program}/host.mjs`, `${program}/extension.mjs`, host ?? ''], undefined, true)
+    '/usr/local/bin/node', ...seed, '--enable-source-maps', `${program}/host.mjs`, `${program}/extension.mjs`, host ?? '', role ?? ''], undefined, true)
   let status: string | undefined
   let removing: Promise<void> | undefined
   let loaded = false

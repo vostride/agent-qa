@@ -1,4 +1,4 @@
-import { addAbortListener } from 'node:events'
+import { addAbortListener, once } from 'node:events'
 import type { Readable, Writable } from 'node:stream'
 import { finished } from 'node:stream/promises'
 import { z, type ZodType } from 'zod'
@@ -164,7 +164,10 @@ export function talk({ input, output, handlers = [], signal, limits, allow, onIn
       if (!handler || allow && !allow(method)) return respond({ error: { code: codes.unknownMethod, message: 'Method not found' } })
       const { data, error } = handler.params.safeParse(params)
       if (error) return respond({ error: { code: codes.wrongParams, message: `Invalid params\n${explain(error)}` } })
-      respond({ result: (await handler.run(data, { id, signal: stop.signal })) ?? null })
+      const result = (await handler.run(data, { id, signal: stop.signal })) ?? null
+      // Two replies may each fill a pipe. Count the waiting handler against the call limit until its reply fits.
+      while (limits && output.writableNeedDrain) await once(output, 'drain', { signal: stop.signal })
+      respond({ result })
     } catch (error) {
       respond({ error: stop.signal.aborted ? cancelled : { code: codes.failed, message: tell(error) } })
     } finally {

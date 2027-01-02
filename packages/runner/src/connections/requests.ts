@@ -13,7 +13,7 @@ export type Sent = { method: string; url: string; headers: Record<string, string
 export const quoted = (text: string) => `“${literal(text.length > 200 ? text.slice(0, 200).toWellFormed() + '…' : text)}”`
 
 // Node and its packages add these by themselves. The runner passes on `accept` and writes the others anew.
-const automatic = new Set([
+export const automaticHeaders = new Set([
   'accept', 'accept-encoding', 'accept-language', 'connection', 'content-length', 'host', 'sec-fetch-mode', 'transfer-encoding', 'user-agent',
 ])
 
@@ -85,7 +85,7 @@ function contentProblem({ fixed = {}, fields = {} }: HttpRequest, { headers, bod
   for (const [given, value] of Object.entries(headers)) {
     const name = given.toLowerCase()
     if (name === 'content-type') type = value
-    if (automatic.has(name) && !places.includes('headers.' + name)) continue
+    if (automaticHeaders.has(name) && !places.includes('headers.' + name)) continue
     const problem = problemAt('headers.' + name, value)
     if (problem) return problem
   }

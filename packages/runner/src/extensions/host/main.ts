@@ -3,6 +3,7 @@ import { Socket } from 'node:net'
 import { pathToFileURL } from 'node:url'
 import { load, uncaught } from '@vostride/protocol/extension'
 import { handle, talk, type Peer } from '@vostride/protocol/talk'
+import { afterRun } from './after.ts'
 import { explain, exported, place } from './explain.ts'
 import { offers } from './offers.ts'
 import { inTest } from './test.ts'
@@ -22,6 +23,7 @@ process.stdin.on('close', () => process.exit())
 
 // Runs in a closed container, one process for each extension.
 const extension = offers()
+const ask: Peer['call'] = (...args) => peer.call(...args)
 const peer: Peer = talk({
   input: process.stdin, output: new Socket({ fd: 3, readable: false }), tell: explain,
   handlers: [
@@ -35,6 +37,6 @@ const peer: Peer = talk({
       }
       return await extension.load(begin, given)
     }),
-    ...inTest(extension, (...args) => peer.call(...args), process.argv[3]),
+    ...(process.argv[4] === 'after' ? afterRun(extension, ask) : inTest(extension, ask, process.argv[3])),
   ],
 })
