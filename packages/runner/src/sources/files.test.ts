@@ -1,6 +1,6 @@
 import { mkdir, mkdtempDisposable, rename, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { expect, test } from 'vitest'
 import { Asked } from '@vostride/protocol/cases'
 import { startRun } from '../store.ts'
@@ -121,6 +121,95 @@ test('the comparison names hidden files and links that changed but shows nothing
   expect(await files.diff({ since: 'previous' })).toBe('')
   expect(files.files({ build: 'after' })).toBe('')
   await expect(files.diff({ file: '.settings' })).rejects.toThrow(/listed/)
+})
+
+test('changed skills and extensions are one line, and only the last reader hears what they are', async () => {
+  await using made = await builds()
+  const write = async (folder: string, files: Record<string, string>) => {
+    for (const [name, text] of Object.entries(files)) {
+      await mkdir(dirname(join(folder, name)), { recursive: true })
+      await writeFile(join(folder, name), text)
+    }
+  }
+  const skills = (text: string) => ({ '.agents/skills/lend/SKILL.md': text, '.skills/print/SKILL.md': text, '.skills/print/sizes.md': text })
+  const till = (text: string) => ({ '.vostride/extensions/clock.ts': text, 'shop/.claude/skills/sell/SKILL.md': text })
+  const app = (text: string) => ({
+    '.github/workflows/test.yml': text, 'public/.well-known/skills/lend/SKILL.md': text,
+    '.vostride/README.md': 'Each book has a cover.', 'app.js': 'start()', 'skills/give/SKILL.md': 'Give a book',
+  })
+  await write(made.before, { ...app('old'), ...skills('old'), ...till('old') })
+  await write(made.previous, { ...app('new'), ...skills('new'), ...till('old') })
+  await write(made.after, { ...app('new'), ...skills('new'), ...till('new') })
+  for (const build of [made.before, made.previous, made.after]) {
+    await mkdir(join(build, 'desk/.claude'), { recursive: true })
+    await symlink('../../.skills', join(build, 'desk/.claude/skills'))
+  }
+  // What the site publishes is part of the app, and a change can't make it a skill with a link of its own.
+  await mkdir(join(made.after, '.claude'))
+  await symlink('../public/.well-known/skills', join(made.after, '.claude/skills'))
+
+  const files = await sources(made)
+  const line = 'Files for testing differ. They are no part of the app.\n'
+  const named = (places: string) => `Skills or extensions for testing differ in ${places}. They are no part of the app.\n`
+  const hidden = ['.github', 'public/.well-known']
+    .map(name => `diff --git a/${name} b/${name}\nHidden files or links differ. Their contents are not shown.\n`).join('')
+  expect(await files.diff()).toBe(line + hidden)
+  expect((await files.initial()).diff).toBe(line + hidden)
+  expect(await files.diff({ since: 'previous' })).toBe(line)
+  const all = named('.agents/skills, .claude/skills, .skills, .vostride, shop/.claude/skills')
+  expect(await files.diff({ named: true })).toBe(all + hidden)
+  expect(await files.diff({ named: true, offset: all.length })).toBe(hidden)
+  expect(await files.diff({ named: true, since: 'previous' })).toBe(named('.claude/skills, .vostride, shop/.claude/skills'))
+  expect(await files.diff({ named: true, file: 'app.js' })).toBe('')
+  expect(files.files({ build: 'after' })).toBe('app.js\nskills/give/SKILL.md\n')
+  const source = { from: 'before' as const, file: '.vostride/README.md', line: 1, through: 1, words: 'Each book has a cover.' }
+  await expect(files.verify(source)).rejects.toThrow(/listed/)
+})
+
+test.each([
+  ['public/.well-known/skills', '.agents/skills', '../public/.well-known/skills', 'public/.well-known'],
+  ['docs/.mintlify/skills', '.agents/skills', '../docs/.mintlify/skills', 'docs/.mintlify'],
+  ['.agents/skills', 'public/.well-known/skills', '../../.agents/skills', 'public/.well-known'],
+  ['.agents/skills', 'public/guide', '../.agents/skills', 'public/guide'],
+] as const)('the site publishes %s through an existing link at %s', async (folder, link, target, published) => {
+  await using made = await builds()
+  for (const [build, text] of [[made.before, 'Borrow one.'], [made.previous, 'Borrow two.'], [made.after, 'Borrow three.']] as const) {
+    await mkdir(join(build, folder, 'lend'), { recursive: true })
+    await writeFile(join(build, folder, 'lend/SKILL.md'), text)
+    await mkdir(dirname(join(build, link)), { recursive: true })
+    await symlink(target, join(build, link))
+  }
+  const files = await sources(made)
+  const notice = `diff --git a/${published} b/${published}\nHidden files or links differ. Their contents are not shown.\n`
+  expect((await files.initial()).diff).toBe(notice)
+  expect(await files.diff({ named: true, since: 'previous' })).toBe(notice)
+  expect(await files.source({ build: 'after', search: 'Borrow' })).toBe('')
+})
+
+test('a link in a skill cannot hide changes to other files the site publishes', async () => {
+  await using made = await builds()
+  for (const [build, text] of [[made.before, '[]'], [made.after, '[{}]']] as const) {
+    await mkdir(join(build, 'public/.well-known'), { recursive: true })
+    await writeFile(join(build, 'public/.well-known/assetlinks.json'), text)
+    await mkdir(join(build, '.agents/skills/lend'), { recursive: true })
+    await writeFile(join(build, '.agents/skills/lend/SKILL.md'), 'Check the links.')
+    await symlink('../../../public/.well-known', join(build, '.agents/skills/lend/references'))
+  }
+  const files = await sources(made)
+  expect(await files.diff()).toContain('diff --git a/public/.well-known b/public/.well-known\nHidden files or links differ.')
+})
+
+test('skills stay files for testing when node_modules links their whole package', async () => {
+  await using made = await builds()
+  for (const [build, text] of [[made.before, 'Lend a book.'], [made.after, 'Lend two books.']] as const) {
+    for (const folder of ['desk/.claude/skills/lend', 'shelf/.skills/sort', 'shelf/.claude', 'node_modules/@library']) await mkdir(join(build, folder), { recursive: true })
+    await writeFile(join(build, 'desk/.claude/skills/lend/SKILL.md'), text)
+    await writeFile(join(build, 'shelf/.skills/sort/SKILL.md'), text)
+    await symlink('../.skills', join(build, 'shelf/.claude/skills'))
+    for (const name of ['desk', 'shelf']) await symlink('../../' + name, join(build, 'node_modules/@library', name))
+  }
+  const files = await sources(made)
+  expect(await files.diff({ named: true })).toBe('Skills or extensions for testing differ in desk/.claude/skills, shelf/.skills. They are no part of the app.\n')
 })
 
 test('the files of the app come before its packages', async () => {

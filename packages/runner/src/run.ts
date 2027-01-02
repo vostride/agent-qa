@@ -47,6 +47,9 @@ export async function verify({ file, root, clock, say }: { file: string; root: s
   const run = await startRun(root, text, {
     before: beside(asked.before), after: beside(asked.after), earlier: asked.earlier && beside(asked.earlier),
   }, signal, say)
+  const sides = Map.groupBy(run.notes, ({ file, problem }) => file + ' ' + problem)
+  const places = Map.groupBy(sides, ([, [first, second]]) => second ? 'both builds' : first!.side === 'before' ? 'the old build' : 'the new build')
+  for (const [place, notes] of places) say(literal(`Left out of ${place}: ${notes.map(([note]) => note).join(', ')}`))
   // A quotation can only be checked against the snapshots. No app has run yet.
   let restored
   try {

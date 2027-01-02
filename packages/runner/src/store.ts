@@ -9,6 +9,7 @@ import { FileName } from '@vostride/protocol/worker'
 import { CannotBegin } from './cannot-begin.ts'
 import { openShelf } from './extensions/shelf.ts'
 import { copyData } from './inputs.ts'
+import { readSkills, type Skill } from './sources/skills.ts'
 import { checkEvents, clean, journal, type Fact } from './store/events.ts'
 import { checkBuild, differentFile, digest, directory, failingBuilds, find, list, regular, snapshot } from './store/files.ts'
 import { replayInputs, restoreInputs } from './store/replay.ts'
@@ -132,6 +133,8 @@ export function loadRun(path: string, signal?: AbortSignal) {
 }
 
 type Sources = { before: string; after: string; earlier?: string }
+// A skill or an extension that can't be used, and why. The words follow its path.
+type Note = { side: 'before' | 'after'; file: string; problem: string }
 
 export async function startRun(root: string, input: string, sources: Sources, signal: AbortSignal, say?: (line: string) => void) {
   let asked: Asked
@@ -158,6 +161,7 @@ export async function startRun(root: string, input: string, sources: Sources, si
   const id = basename(folder)
   const failing = new Map<string, Snapshot>()
   let builds: Run['builds']
+  let skills: Skill[]
   try {
     await writeFile(join(folder, 'asked.json'), input, { flag: 'wx', mode: 0o600 })
     await writeFile(join(folder, 'events.jsonl'), '', { flag: 'wx' })
@@ -177,6 +181,7 @@ export async function startRun(root: string, input: string, sources: Sources, si
     }
     const changed = await snapshot(after, trees.after, signal, join(folder, 'builds/after'))
     builds = { before: { folder: 'builds/before', hash: original.hash }, after: { folder: 'builds/after', hash: changed.hash } }
+    skills = await readSkills(destination)
     if (earlier && prior) {
       await mkdir(join(folder, 'builds/failing'))
       for (const build of failingBuilds(earlier).values()) {
@@ -194,6 +199,11 @@ export async function startRun(root: string, input: string, sources: Sources, si
     throw new CannotBegin('Cannot copy the builds into ' + folder + '.\n' + (error as Error).message, { cause: error })
   }
 
+  const notes: Note[] = [
+    ...trees.before.notes.map(note => ({ side: 'before' as const, ...note })),
+    ...skills.flatMap(({ file, problem }) => problem ? { side: 'before' as const, file, problem } : []),
+    ...trees.after.notes.map(note => ({ side: 'after' as const, ...note })),
+  ]
   const files = new Map<string, Artifact>()
   const { append, complete } = journal(folder, asked.recipe.environment)
   let pending = Promise.resolve()
@@ -261,6 +271,8 @@ export async function startRun(root: string, input: string, sources: Sources, si
     id, folder, builds: structuredClone(builds), earlier, failing, accepted, asked: copyData(asked),
     shelf: openShelf({ before: join(folder, builds.before.folder), run: folder, signal, say }),
     previous: prior && join(prior, 'builds/after'),
+    // The skills of the old build count for both, so that a change can't bend its own check.
+    skills: skills.filter(skill => !skill.problem), notes,
     add(fact: Exclude<Fact, { kind: 'file' }>) {
       const saved = copyData(fact)
       return order(() => saving(append(saved)))

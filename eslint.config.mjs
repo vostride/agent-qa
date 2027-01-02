@@ -34,7 +34,7 @@ const dependencies = {
   answers: ['@vostride/protocol'],
   engine: ['@vostride/protocol', '@axe-core/playwright', 'playwright-core'],
   protocol: ['zod'],
-  runner: ['@vostride/answers', '@vostride/protocol', 'esbuild'],
+  runner: ['@vostride/answers', '@vostride/protocol', 'esbuild', 'yaml'],
   session: ['@vostride/protocol', '@modelcontextprotocol/node', '@modelcontextprotocol/server', 'zod'],
   worker: ['@vostride/engine', '@vostride/protocol', 'csv-parse'],
 }

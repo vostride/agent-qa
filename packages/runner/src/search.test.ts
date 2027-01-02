@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Source } from '@vostride/protocol/cases'
 import { Event } from '@vostride/protocol/facts'
@@ -31,14 +31,23 @@ describe.concurrent('pnpm verify with a search', () => {
     expect(exitCode).toBe(1)
   })
 
-  test('a comment alone needs the last reader too before there is nothing to check', async () => {
+  test('a comment and a skill alone need the last reader too before there is nothing to check', async () => {
     await using app = await pantry({}, { note: 'All the jars' })
+    for (const [build, text] of [['old', 'Look at the jars'], ['new', 'Look at all the jars']] as const) {
+      const skills = join(app.path, build, '.claude/skills')
+      await mkdir(join(skills, 'jars'), { recursive: true })
+      await writeFile(join(skills, 'jars/SKILL.md'), text)
+      await symlink('/srv/labels', join(skills, 'labels'))
+    }
+    await symlink('../../lids', join(app.path, 'new/.claude/skills/lids'))
     const source = { from: 'before' as const, file: 'server.mjs', line: 2, through: 2, words: '// The jars' }
-    const { output, exitCode, run } = await app.verify({
+    const { output, progress, exitCode, run } = await app.verify({
       search: [['promises', { entries: [], irrelevant: true, exclusions: [{ says: 'Everything', reason: 'Only a comment has changed.', sources: [source] }] }]],
     })
     expect(output).toMatch(/^NOTHING TO CHECK {2}Tidy up the queries\n/)
     expect(output).toContain('Only a comment changed.')
+    expect(progress).toContain('Left out of both builds: .claude/skills/labels leads out of the build')
+    expect(progress).toContain('Left out of the new build: .claude/skills/lids leads to nothing')
     expect(exitCode).toBe(0)
     expect(run).toMatchObject({ answer: 'nothing to check', lastLook: true, attempts: [], coverage: { irrelevant: true } })
   })

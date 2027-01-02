@@ -1,8 +1,10 @@
 import { execFile } from 'node:child_process'
 import { hash } from 'node:crypto'
-import { chmod, mkdir, mkdtempDisposable, open, readdir, readFile, readlink, rename, rm, stat, symlink, writeFile, type FileHandle } from 'node:fs/promises'
+import {
+  chmod, mkdir, mkdtempDisposable, open, readdir, readFile, readlink, realpath, rename, rm, stat, symlink, writeFile, type FileHandle,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { expect, test, vi } from 'vitest'
 import { Event, type Run } from '@vostride/protocol/facts'
@@ -124,6 +126,49 @@ test.each([
   await symlink(target, join(made.after, 'odd'))
   await expect(startRun(made.path, input, made, never)).rejects.toThrow(/link.*new\/odd$/)
   expect(await readdir(made.path)).not.toContain('runs')
+})
+
+test('a link of a skill or an extension that nobody can follow is left out and named, also in a repair', async () => {
+  await using made = await builds()
+  const plain = await startRun(made.path, input, made, never)
+  const links = {
+    '.agents/skills/loop': ['loop', 'cannot be followed'],
+    '.agents/skills/notes': [join(await realpath(made.before), 'pages'), 'needs a relative path'],
+    '.claude/skills/cards': [`../../../${basename(made.before)}/pages`, 'leads out of the build'],
+    '.claude/skills/deploy': ['../../../shared/deploy', 'leads out of the build'],
+    '.claude/skills/guide': ['../../pages/start.html/', 'cannot be followed'],
+    '.claude/skills/notes': ['../../.agents/skills/notes', 'needs a relative path'],
+    '.github/skills': ['../missing', 'leads to nothing'],
+    '.vostride/extensions/clock.ts': ['/shared/clock.ts', 'leads out of the build'],
+    'pages/.claude/skills/print': ['../../../drafts/print', 'leads to nothing'],
+  } as const
+  for (const [file, [target]] of Object.entries(links)) {
+    await mkdir(dirname(join(made.before, file)), { recursive: true })
+    await symlink(target, join(made.before, file))
+  }
+  await mkdir(join(made.before, '.claude/skills/pages'))
+  await symlink('../../../pages/start.html', join(made.before, '.claude/skills/pages/start.html'))
+  const run = await startRun(made.path, input, made, never)
+  expect(run.notes).toEqual(Object.entries(links).map(([file, [, problem]]) => ({ side: 'before', file, problem })))
+  expect(run.builds.after).toEqual(plain.builds.after)
+  const kept = join(run.folder, run.builds.before.folder)
+  const left = await readdir(kept, { recursive: true, withFileTypes: true })
+  expect(left.filter(entry => entry.isSymbolicLink()).map(entry => join(entry.parentPath, entry.name))).toEqual([join(kept, '.claude/skills/pages/start.html')])
+  await run.finish(result(run))
+  expect((await loadRun(run.folder)).builds).toEqual(run.builds)
+
+  const fix = JSON.stringify({ ...asked, earlier: 'runs/' + run.id })
+  const repair = await startRun(made.path, fix, { ...made, earlier: run.folder }, never)
+  expect(repair.builds.before).toEqual(run.builds.before)
+  await symlink('../missing', join(kept, '.github/skills'))
+  await expect(loadRun(run.folder)).rejects.toThrow(/saved build has changed: builds\/before/)
+})
+
+test('a link beside the skills of a tool still has to stay in its build', async () => {
+  await using made = await builds()
+  await mkdir(join(made.after, '.github'))
+  await symlink('../../shared', join(made.after, '.github/workflows'))
+  await expect(startRun(made.path, input, made, never)).rejects.toThrow(/link.*new\/\.github\/workflows$/)
 })
 
 test('a build can be given through a link, but a run only under its own number', async () => {

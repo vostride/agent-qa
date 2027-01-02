@@ -102,6 +102,9 @@ async function library(change = message, environment?: Record<string, string>) {
     await writeFile(join(folder, '.vostride/extensions/desk.ts'), desk)
     await writeFile(join(folder, 'README.md'), words)
     await writeFile(join(folder, 'app.mjs'), app(build === 'after'))
+    const skill = join(folder, '.agents/skills/lend')
+    await mkdir(skill, { recursive: true })
+    await writeFile(join(skill, 'SKILL.md'), 'Lend a book on the ' + build)
   }
   const people = { Paz: '/paz', Ren: '/ren', Sol: '/sol' }
   const recipe = { image: 'node:24', ready: 'Books ready', start: ['node', 'app.mjs'], people, environment }
@@ -158,6 +161,7 @@ test('the list is atomic, additive and local to its session, with a retained rea
   const source = { build: 'before', file: 'README.md' }
   expect(accepted(await call(tool, 'source', source))).toContain('1\t' + words)
   expect(await call(tool, 'source', { ...source, file: 'asked.json' })).toHaveProperty('refused')
+  expect(accepted(await call(tool, 'diff', {}))).not.toContain('kill')
   expect(await call(tool, 'promises', { entries: [], exclusions: [] })).toHaveProperty('refused')
   const wrong = { ...promise, sources: [{ ...promise.sources[0], words: 'Each reservation' }] }
   // Only the wrong entry is named. A session once took the others for saved and never handed them in again.
@@ -1085,7 +1089,7 @@ test('the final reader needs the diff, the actual effect and verified sources fo
   expect(await submit(effect!.id)).toHaveProperty('refused')
   accepted(await call(tool, 'diff', { file: 'app.mjs' }))
   expect(await submit(effect!.id)).toHaveProperty('refused')
-  expect(accepted(await call(tool, 'diff', {}))).toContain('/count')
+  expect(accepted(await call(tool, 'diff', {}))).toMatch(/^Skills or extensions for testing differ in \.agents\/skills\..*\/count/s)
   expect(await submit('made-up')).toHaveProperty('refused')
   expect(await submit(given!.id)).toHaveProperty('refused')
   expect(await call(tool, 'review', { diffRead: true, irrelevant: false, gaps: [], covered: [] })).toHaveProperty('refused')

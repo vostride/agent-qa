@@ -1,6 +1,6 @@
 import { createHash, hash } from 'node:crypto'
-import { access, chmod, constants, lstat, mkdir, open, readdir, readlink, realpath, rm, symlink } from 'node:fs/promises'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { access, chmod, constants, lstat, mkdir, open, readdir, readlink, realpath, rm, stat, symlink } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { failingBuild, type Run, type Snapshot } from '@vostride/protocol/facts'
 import { CannotBegin } from '../cannot-begin.ts'
 
@@ -72,27 +72,38 @@ function inside(folder: string, path: string, runs?: string) {
     !(runs?.startsWith(folder + sep) && (path === runs || path.startsWith(runs + sep)))
 }
 
-// realpath stops at the first missing component. Expand links before each ".."
-// because a link to a parent can make an apparently local path leave the build.
-async function missingInside(folder: string, parent: string, target: string, runs?: string) {
-  const parts = target.split(sep).toReversed()
-  let links = 1
+const out = 'leads out of the build'
+const nothing = 'leads to nothing'
+
+// What keeps a link from leading to the same place in a copy of the build. realpath stops at the first missing
+// component and hides a way out of the build and back. Expand links before each ".." because a link to a parent
+// can make an apparently local path leave the build.
+export async function linkProblem(folder: string, path: string, runs?: string) {
+  const parts = [basename(path)]
+  let parent = dirname(path)
+  let links = 0
   while (parts.length) {
     const next = join(parent, parts.pop()!)
-    if (!inside(folder, next, runs)) return false
+    if (!inside(folder, next, runs)) return out
     try {
       const link = await readlink(next)
+      if (isAbsolute(link)) return inside(folder, link, runs) ? 'needs a relative path' : out
       // A missing component can hide a cycle from realpath.
-      if (isAbsolute(link) || ++links > 40) return false
+      if (++links > 40) return 'cannot be followed'
       parts.push(...link.split(sep).toReversed())
     } catch (error) {
       const { code } = error as NodeJS.ErrnoException
       // readlink returns EINVAL for an ordinary file or directory.
-      if (code !== 'ENOENT' && code !== 'EINVAL') return false
+      if (code !== 'ENOENT' && code !== 'EINVAL') return 'cannot be followed'
       parent = next
     }
   }
-  return true
+  try {
+    // On macOS realpath also passes through a file as if it were a folder.
+    await stat(path)
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? nothing : 'cannot be followed'
+  }
 }
 
 async function linkTarget(folder: string, path: string, runs?: string) {
@@ -101,11 +112,14 @@ async function linkTarget(folder: string, path: string, runs?: string) {
     try {
       if (inside(folder, await realpath(path), runs)) return target
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT' && await missingInside(folder, dirname(path), target, runs)) return target
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT' && await linkProblem(folder, path, runs) === nothing) return target
     }
   }
   throw new CannotBegin('This link leads out of its build or cannot be followed safely: ' + path)
 }
+
+// The folders of extensions and skills. They say how an app is tested, and nobody who uses it needs them.
+export const testing = /^.*?(?:^|\/)\.(?:vostride|(?:agents|claude|github)\/skills)(?=\/|$)/
 
 export async function list(folder: string, runs?: string, signal?: AbortSignal) {
   const folders = ['']
@@ -127,11 +141,16 @@ export async function list(folder: string, runs?: string, signal?: AbortSignal) 
   }
   // An unreadable folder would otherwise make a link into it look unsafe.
   const links = new Map<string, string>()
-  for (const path of linkPaths) {
+  const notes: { file: string; problem: string }[] = []
+  for (const path of linkPaths.toSorted()) {
     signal?.throwIfAborted()
-    links.set(path, await linkTarget(folder, join(folder, path), runs))
+    const whole = join(folder, path)
+    const problem = testing.test(path) && await linkProblem(folder, whole, runs)
+    // Without a skill that only its author can open, everything else can still be checked.
+    if (problem) notes.push({ file: path, problem })
+    else links.set(path, await linkTarget(folder, whole, runs))
   }
-  return { folders, files, links }
+  return { folders, files, links, notes }
 }
 
 // Use the same list and ordering when copying a build and when checking a retained one.
@@ -201,7 +220,9 @@ export function failingBuilds(run: Run) {
 
 export async function checkBuild(folder: string, build: Snapshot, signal?: AbortSignal, to?: string) {
   const from = join(folder, build.folder)
-  const actual = await snapshot(from, await list(from, undefined, signal), signal, to)
-  if (actual.hash !== build.hash) throw new Error('The saved build has changed: ' + build.folder)
+  const tree = await list(from, undefined, signal)
+  const actual = await snapshot(from, tree, signal, to)
+  // A saved build never had a link that is left out, and its hash doesn't cover one.
+  if (tree.notes.length || actual.hash !== build.hash) throw new Error('The saved build has changed: ' + build.folder)
   return actual
 }

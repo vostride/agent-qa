@@ -71,7 +71,7 @@ export function handleTool(options: Options) {
       case 'files': return { text: await fromSource(() => registry.files(input)) }
       case 'source': return { text: await fromSource(() => registry.source(input)) }
       case 'diff': {
-        const text = await fromSource(() => registry.diff(input))
+        const text = await fromSource(() => registry.diff({ ...input, named: job.mode === 'coverage' }))
         signal.throwIfAborted()
         proof?.received(call, text)
         return { text }
