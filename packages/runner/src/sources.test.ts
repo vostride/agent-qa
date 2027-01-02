@@ -146,7 +146,9 @@ test('a request still counts when the message defers part of it', async () => {
   expect(saved.basis).toBe('current')
   expect(saved.sources.map(s => s.words)).toEqual([request, later, moved])
   await expect(announcement(registry, saved, defer, false)).rejects.toThrow(/cannot be withdrawn/)
-  await expect(acceptPromises(registry, { writtenBy: 'session', entries: [proposal('first', defer)] })).rejects.toThrow(/Include the request/)
+  const missing = await acceptPromises(registry, { writtenBy: 'session', entries: [proposal('first', defer)] })
+  expect(missing.wrong).toEqual([expect.stringMatching(/Include the request/)])
+  expect(missing.ids.get('first')).toBe('e1')
   await expect(registry.verify({ from: 'request', words: 'Find books by author' })).rejects.toThrow(/complete sentence/)
 })
 
@@ -180,7 +182,9 @@ test('page statements and old abilities need runner evidence for the right build
     proposal('x', { ...button, observation: 'covered' }),
     proposal('x', { ...button, words: 'Renew all loans' }), { ...proposal('x', button), as: 'Kai' },
   ]) {
-    await expect(acceptPromises(app.registry, { ...list, entries: [entry] })).rejects.toThrow(/observation|observed action/)
+    const refused = await acceptPromises(app.registry, { ...list, entries: [entry] })
+    expect(refused.wrong).toEqual([expect.stringMatching(/observation|observed action/)])
+    expect(refused.expectations).toEqual([])
   }
 })
 
@@ -308,9 +312,12 @@ test('one answer names every wrong quote of a list with its entry', async () => 
     proposal('period', passage('before', old, 3)),
   ]
   const exclusions = [{ says: 'Faster', reason: 'Not measured.', sources: [{ from: 'message' as const, words: 'loads at once.' }] }]
-  await expect(acceptPromises(app.registry, { writtenBy: 'session', entries, exclusions })).rejects.toThrow(
+  const result = await acceptPromises(app.registry, { writtenBy: 'session', entries, exclusions })
+  expect(result.wrong.join('\n')).toMatch(
     /^loans, “can now renew”: .*message.*\nperiod, “A loan lasts fourteen days.”: .*README.*\nFaster, “loads at once.”: .*message.*$/,
   )
+  expect(result.expectations).toEqual([])
+  expect(result.exclusions).toEqual([])
 })
 
 test('code, a general assurance, an idea and a loss claim never prove a bug', async () => {
@@ -335,6 +342,7 @@ test('preserve distinct roles, actions, conditions and surfaces when adding evid
   ]
   const accepted = await acceptPromises(app.registry, { writtenBy: 'session', entries })
   expect(accepted.expectations).toHaveLength(5)
+  const initial = accepted.expectations[0]!
   const update = proposal('second', { from: 'message', words: change })
   const more = await acceptPromises(app.registry, { writtenBy: 'session', entries: [update] }, accepted)
   expect(more.ids.get('second')).toBe(accepted.ids.get('first'))
@@ -342,10 +350,12 @@ test('preserve distinct roles, actions, conditions and surfaces when adding evid
   const later = await acceptPromises(app.registry, { writtenBy: 'session', entries: [proposal('y'), book] }, more)
   expect(later.expectations.map(e => e.basis)).toEqual(['current', 'existing', 'existing', 'existing', 'existing'])
   expect(later.expectations[0]?.sources).toHaveLength(2)
-  expect(accepted.expectations[0]?.basis).toBe('existing')
+  expect(initial.basis).toBe('existing')
   await expect(acceptPromises(app.registry, { writtenBy: 'session', entries: [book, book] }, accepted)).rejects.toThrow(/Duplicate/)
-  await expect(acceptPromises(app.registry, { writtenBy: 'session', entries: [update, proposal('bad', { from: 'message', words: 'Wrong.' })] }, accepted)).rejects.toThrow(/message/)
-  expect(accepted.expectations[0]?.sources).toHaveLength(1)
+  const partial = await acceptPromises(app.registry, { writtenBy: 'session', entries: [update, proposal('bad', { from: 'message', words: 'Wrong.' })] }, accepted)
+  expect(partial.wrong).toEqual([expect.stringMatching(/message/)])
+  expect(Object.fromEntries(partial.ids)).toEqual({ second: 'e1' })
+  expect(initial.sources).toHaveLength(1)
 })
 
 test('two handwritten cases with the same masked steps keep their own IDs when offered again', async () => {
@@ -365,14 +375,14 @@ test('what the change cannot reach is listed with its reason and any part of a s
     { says: 'A loan has a length.', reason: 'The change touches no dates.', sources: [{ ...passage('after', 'lasts fourteen days', 4), under: 'Period' }] },
   ]
   expect(await acceptPromises(registry, { writtenBy: 'session', entries: [], exclusions })).toEqual({
-    ids: new Map(), expectations: [], exclusions: exclusions.map(e => ({ ...e, sources: [{ ...e.sources[0], run: '4' }] })),
+    ids: new Map(), expectations: [], exclusions: exclusions.map(e => ({ ...e, sources: [{ ...e.sources[0], run: '4' }] })), wrong: [],
   })
   const hand = (reason: string, ...sources: Source[]) =>
     acceptPromises(registry, { writtenBy: 'session', entries: [], exclusions: [{ says: 'Nothing to try.', reason, sources }] })
   await expect(hand(' ')).rejects.toThrow(/why/)
-  await expect(hand('Only a comment.')).rejects.toThrow(/Include the request/)
-  await expect(hand('Only a comment.', passage('after', 'lasts a month', 4))).rejects.toThrow(/README/)
-  await expect(hand('Only a comment.', passage('after', 'lasts fourteen days', 2))).rejects.toThrow(/README/)
+  expect((await hand('Only a comment.')).wrong[0]).toMatch(/Include the request/)
+  expect((await hand('Only a comment.', passage('after', 'lasts a month', 4))).wrong[0]).toMatch(/README/)
+  expect((await hand('Only a comment.', passage('after', 'lasts fourteen days', 2))).wrong[0]).toMatch(/README/)
 })
 
 test('a new measurement that nobody can take stays open while an unreachable old condition is set aside', async () => {

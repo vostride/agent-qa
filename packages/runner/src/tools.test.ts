@@ -93,7 +93,7 @@ export default api => {
   api.registerReading('total', { description: 'How many books are reserved', execute: async (_, { app }) => (await fetch(app.url + '/count')).json() })
 }`
 
-async function library(change = message, environment?: Record<string, string>) {
+async function library(change = message, environment?: Record<string, string>, request?: string) {
   await using stack = new AsyncDisposableStack()
   const { path } = stack.use(await mkdtempDisposable(join(tmpdir(), 'books-')))
   const folders = { before: join(path, 'old'), after: join(path, 'new') }
@@ -108,7 +108,7 @@ async function library(change = message, environment?: Record<string, string>) {
   }
   const people = { Paz: '/paz', Ren: '/ren', Sol: '/sol' }
   const recipe = { image: 'node:24', ready: 'Books ready', start: ['node', 'app.mjs'], people, environment }
-  const input = JSON.stringify({ version: 1, recipe, message: change, before: 'old', after: 'new' })
+  const input = JSON.stringify({ version: 1, recipe, message: change, request, before: 'old', after: 'new' })
   const { signal } = new AbortController()
   const run = await startRun(path, input, folders, signal)
   const { registry, saved: base } = await restore(run, signal)
@@ -150,7 +150,7 @@ function accepted(result: ToolResult) {
   return result.text
 }
 
-test('the list is atomic, additive and local to its session, with a retained reason for each inability', async () => {
+test('the list keeps valid entries and their IDs, local to its session, with a reason for each inability', async () => {
   await using options = await library()
   await using tool = handleTool(options)
   const { run, saved, assessCase } = options
@@ -163,14 +163,16 @@ test('the list is atomic, additive and local to its session, with a retained rea
   expect(await call(tool, 'source', { ...source, file: 'asked.json' })).toHaveProperty('refused')
   expect(accepted(await call(tool, 'diff', {}))).not.toContain('kill')
   expect(await call(tool, 'promises', { entries: [], exclusions: [] })).toHaveProperty('refused')
-  const wrong = { ...promise, sources: [{ ...promise.sources[0], words: 'Each reservation' }] }
-  // Only the wrong entry is named. A session once took the others for saved and never handed them in again.
-  expect(await call(tool, 'promises', { entries: [speed, wrong], exclusions: [] })).toMatchObject({
-    refused: expect.stringMatching(/^Nothing from this list was saved\..* leave no entry out\.\nbook, “Each reservation”/),
+  const wrong = { ...speed, sources: [{ from: 'message', words: 'Reserving a book' }, ...speed.sources] }
+  expect(await call(tool, 'promises', { entries: [wrong, promise], exclusions: [] })).toMatchObject({
+    refused: expect.stringMatching(/\{"book":"e1"\}.*\nspeed, “Reserving a book”/),
   })
-  expect(saved.expectations).toEqual([])
+  expect(saved.expectations).toMatchObject([{ id: 'e1', says: words }])
+  expect(tool.submitted.promises).toBeUndefined()
+  expect(await readFile(join(run.folder, 'events.jsonl'), 'utf8')).toContain('"kind":"expectation"')
   expect(await call(tool, 'begin', { build: 'after' })).toHaveProperty('refused')
-  expect(JSON.parse(accepted(await call(tool, 'promises', list)))).toEqual({ book: 'e1' })
+  expect(JSON.parse(accepted(await call(tool, 'promises', { entries: [speed], exclusions: [] })))).toEqual({ speed: 'e2' })
+  expect(tool.submitted.promises).toBeDefined()
   expect(JSON.parse(accepted(await call(tool, 'promises', { ...list, entries: [speed, promise] })))).toEqual({ speed: 'e2', book: 'e1' })
   expect(await call(tool, 'promises', { irrelevant: true, entries: [], exclusions: [{ says: 'None', reason: 'A typo', sources: [] }] })).toHaveProperty('refused')
   expect(await call(tool, 'cannot', { ...gap, proof: { readings: ['invented'] } })).toHaveProperty('refused')
@@ -199,6 +201,24 @@ test('the list is atomic, additive and local to its session, with a retained rea
   const loaded = await options.finish()
   expect(loaded.expectations).toHaveLength(2)
   expect(loaded.cases).toMatchObject([{ answer: 'could not check', check: 'c2' }])
+})
+
+test('an unquoted request and a wrong exclusion leave the valid entries in the journal', async () => {
+  const request = 'Send a reservation by post.'
+  await using options = await library(message, undefined, request)
+  await using tool = handleTool(options)
+  const local = { says: 'Print a list.', reason: 'Outside the change.', sources: [] }
+  const skipped = { says: 'Send a letter.', reason: 'No postal service.', sources: [{ from: 'message', words: 'Wrong.' }] }
+  expect(await call(tool, 'promises', { entries: [promise, speed], exclusions: [local, skipped] })).toMatchObject({
+    refused: expect.stringMatching(/\{"book":"e1","speed":"e2"\}.*\nSend a letter\..*Wrong\..*\nInclude the request/),
+  })
+  expect(tool.submitted.promises).toBeUndefined()
+  expect(options.saved.expectations).toHaveLength(2)
+  expect(options.saved.exclusions).toEqual([local])
+  const corrected = { ...skipped, sources: [{ from: 'request', words: request }] }
+  expect(accepted(await call(tool, 'promises', { entries: [], exclusions: [corrected] }))).toBe('{}')
+  expect(tool.submitted.promises).toBeDefined()
+  expect(await options.finish()).toMatchObject({ expectations: [{ id: 'e1' }, { id: 'e2' }], exclusions: [local, corrected] })
 })
 
 test('a scripted session keeps the first page and the failed reading when its shorter replay passes', async () => {

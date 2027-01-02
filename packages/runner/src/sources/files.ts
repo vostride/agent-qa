@@ -14,9 +14,14 @@ type Folders = { before: string; after: string; previous?: string; signal: Abort
 export const limit = 25_000
 const maxBytes = 2 ** 21
 const readme = /^readme(?:\.(?:md|markdown|txt|rst))?$/i
+const installed = /(?:^|\/)(?:\.vostride|node_modules|vendor)\//i
+
+export function packageReadme(file: string) {
+  return installed.test(file) && readme.test(file.split('/').at(-1)!)
+}
 
 export function documentation(file: string) {
-  return readme.test(file.split('/').at(-1)!) && !/(?:^|\/)(?:tests?|__tests__|node_modules)\//i.test(file)
+  return readme.test(file.split('/').at(-1)!) && !installed.test(file) && !/(?:^|\/)(?:tests?|__tests__)\//i.test(file)
 }
 
 // Packages come last, because the update of a single one can fill a whole answer.
@@ -134,7 +139,7 @@ async function snapshot(folder: string, signal: AbortSignal, linked?: string[]) 
     if (!names.has(file)) throw new Error('Choose a file listed for this build.')
     return await contents(root, file, signal)
   }
-  return { names, unseen, tests, linked, fingerprint, read }
+  return { root, names, unseen, tests, linked, fingerprint, read }
 }
 
 export function bounded(max: number, offset = 0) {

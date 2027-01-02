@@ -75,7 +75,7 @@ export async function restore(run: Store, signal: AbortSignal) {
   const request = earlier ? earlier.request : asked.request
   const registry = await sources({
     before: join(folder, builds.before.folder), after: join(folder, builds.after.folder),
-    previous, request, messages: words, signal,
+    previous, request, messages: words, skills: run.skills, signal,
   })
   const prior = earlier && origins(earlier, words[0]!.run)
   const { repeated, fresh } = suppliedCases(run)

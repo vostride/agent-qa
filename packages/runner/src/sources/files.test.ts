@@ -163,7 +163,7 @@ test('changed skills and extensions are one line, and only the last reader hears
   expect(await files.diff({ named: true, file: 'app.js' })).toBe('')
   expect(files.files({ build: 'after' })).toBe('app.js\nskills/give/SKILL.md\n')
   const source = { from: 'before' as const, file: '.vostride/README.md', line: 1, through: 1, words: 'Each book has a cover.' }
-  await expect(files.verify(source)).rejects.toThrow(/listed/)
+  await expect(files.verify(source)).rejects.toThrow(/installed package.*outside .vostride/)
 })
 
 test.each([

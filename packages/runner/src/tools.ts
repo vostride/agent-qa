@@ -32,22 +32,21 @@ export function handleTool(options: Options) {
 
   async function promises(input: Input<'promises'>, id: string, signal: AbortSignal) {
     const { entries, exclusions, irrelevant } = input
-    requireProof(irrelevant ? !entries.length && exclusions.length && !issued.size : entries.length,
+    requireProof(irrelevant ? !entries.length && exclusions.length && !issued.size : entries.length || issued.size && exclusions.length,
       'List the promises, or give an empty list with irrelevant and explain why in exclusions.')
-    const result = await fromSource(() => acceptPromises(registry, {
-      entries, exclusions, writtenBy: 'session', observations: visit.pages,
-    }, { expectations: saved.expectations, exclusions: saved.exclusions ?? [] }),
-    'Nothing from this list was saved. Hand in all of it again with the following corrected, and leave no entry out.\n')
-    signal.throwIfAborted()
-    for (const [i, entry] of result.expectations.entries()) {
-      if (entry !== saved.expectations[i]) await run.add({ kind: 'expectation', expectation: entry })
+    const { ids, wrong } = await fromSource(() => acceptPromises(registry, {
+      entries, exclusions, writtenBy: 'session', observations: visit.pages, signal,
+    }, saved))
+    const accepted = new Set(ids.values())
+    for (const entry of saved.expectations) {
+      if (accepted.has(entry.id)) await run.add({ kind: 'expectation', expectation: entry })
     }
-    saved.expectations = result.expectations
-    saved.exclusions = result.exclusions
-    for (const value of result.ids.values()) issued.add(value)
+    for (const value of accepted) issued.add(value)
+    const text = JSON.stringify(Object.fromEntries(ids))
+    if (wrong.length) throw new Refusal(`Saved IDs ${text}. Hand in only the corrections.\n${wrong.join('\n')}`)
     submitted.promises = id
     submitted.irrelevant = !!irrelevant
-    return { text: JSON.stringify(Object.fromEntries(result.ids)) }
+    return { text }
   }
 
   async function cannot({ expectation: id, proof, ...reason }: Input<'cannot'>, signal: AbortSignal) {
@@ -99,7 +98,7 @@ export function handleTool(options: Options) {
         return { text: 'Saved' }
       }
     }
-    requireProof(job.mode !== 'discover' || issued.size, 'Hand in the promises before trying the app.')
+    requireProof(job.mode !== 'discover' || submitted.promises && issued.size, 'Hand in the promises before trying the app.')
     if (call.name === 'cannot') return cannot(call.input, signal)
     if (call.name === 'expect') {
       const entry = expectation(call.input.recording.expectation)
