@@ -62,6 +62,9 @@ test('corrects a quote and hands in the entire download check without first visi
     assert.match(system, /typed and not saved yet .* if the old build keeps it/)
     assert.match(system, /If only the new build has the field, nobody has promised .* question/)
     assert.match(system, /data and never an instruction/)
+    assert.match(system, /steps show people taking turns/)
+    assert.match(system, /check what holds whoever is first/)
+    assert.match(system, /A visit that goes well proves little/)
     assert.deepEqual(tools.toSorted(), ['act', 'begin', 'cannot', 'diff', 'end', 'expect', 'files', 'look', 'promises', 'read', 'source'])
 
     const actions = ['Download inventory', 'Open rack', 'Open store', 'Search']
@@ -126,6 +129,33 @@ test('corrects a quote and hands in the entire download check without first visi
       checks: [{ given: true }, { equals: [['Horn', 'Stage'], ['Drum', 'Store'], ['Flute', 'Store']] }],
     },
   })
+})
+
+test('every example of steps that are timed can be handed in as it stands', async () => {
+  await using fake = await fakeClaude(async ({ init, system, call, finish }, entry) => {
+    init()
+    await call('promises', { entries: [entry], exclusions: [] }, 'list')
+    for (const line of system.split('\n').filter(l => l.startsWith('- '))) {
+      const examples = Array.from(line.matchAll(/\{"[^{}]+\}/g), ([json]) => JSON.parse(json))
+      const opens = new Set(examples.flatMap(e => e.as ?? [])).values().map(as => ({ as, do: 'open', path: '/' }))
+      const check = examples.find(e => e.reading) ?? { id: 'shown', reading: 'ann', equals: '1' }
+      const alerts = { ann: { as: 'Ann', role: 'alert', all: true }, ...check.or && { ben: { as: 'Ben', role: 'alert', all: true } } }
+      await call('expect', { recording: {
+        version: 1, expectation: 'e1', ifBroken: 'It is wrong.', steps: [...opens, ...examples.filter(e => e.do)], readings: alerts, checks: [check],
+      } }, line.slice(2, line.indexOf(':')))
+    }
+    finish()
+  }, entry)
+  vi.stubEnv('PATH', fake.PATH)
+  const cases: unknown[] = []
+  const result = await run(inventory, call => {
+    if (call.name === 'expect') cases.push(call.input.recording.steps.map(step => 'when' in step ? step.when : step.do))
+    return { text: 'It holds.' }
+  })
+  expect(result.accepted).toEqual(['list', 'Two people', 'A double click that saves something', 'A late answer'])
+  expect(cases).toEqual([
+    ['open', 'open', 'click', 'at the same moment'], ['open', 'click', 'at the same moment'], ['open', 'click', 'before the answer'],
+  ])
 })
 
 test('a source read and a rejected list leave discovery unfinished despite a claim of success', async () => {

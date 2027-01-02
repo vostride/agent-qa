@@ -48,7 +48,7 @@ test.for<[what: string, reply: StepReply, released: Sent[], missed?: string, rem
   ['a save beside a live connection', { ...reply(save), live: true }, [save]],
   ['only a live message', { ...reply(), live: true }, [],
     'A way to let both arrive together. The page sends this over a live connection, and vostride can only do it with requests.'],
-  ['a save of another tab', reply(), [save], 'Noa’s click sent no matching HTTP request.', 'Try a click that sends a request.'],
+  ['a save of another tab', reply(), [save], 'Noa’s click sent no matching HTTP request.', 'Try a click that saves something.'],
   ['a second click that came too late', { ...reply(save, save), unproven: 'too slow' }, [save, save], 'Noa’s second click came too late.'],
   ['one form for both clicks', { ...reply(order), unproven: 'one form' }, [order], 'Noa’s browser sent only one form for both clicks.'],
 ])('%s can show what a double click does only if its requests left together', ([, reply, released, details, remedy = 'Click twice quickly yourself.']) => {

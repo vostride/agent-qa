@@ -283,7 +283,7 @@ function collect(actions: readonly Action[], order: Order, signal: AbortSignal, 
       return miss(as + '’s request did not finish sending.')
     }
     if (!person.last) {
-      return end(unsent(person.action, twice ? 'Try a click that sends a request.' : undefined))
+      return end(unsent(person.action, twice ? 'Try a click that saves something.' : undefined))
     }
     if (waiting.values().some(held => twice || held.exchange.as !== as)) alone()
     if (!people.values().every(p => p.finished)) return

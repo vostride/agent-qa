@@ -45,6 +45,8 @@ pnpm verify ../notes/check.json
 
 It needs no test cases. What has to hold comes from the request, the message, the README and the pages of the old build. A run takes up to ten minutes.
 
+If a change touches the last free place, something two people edit, a payment or a list that follows a choice, Claude can also try [two people at the same moment](#two-people-at-the-same-moment), [a double click](#a-double-click) and [an answer that comes late](#an-answer-that-comes-late).
+
 | Field | What it holds |
 |---|---|
 | `before`, `after` | The folders of the two builds, relative to this file |
@@ -182,7 +184,9 @@ Clicks in a row leave the app time to finish the first one. To check that nobody
 
 vostride holds back the last byte of each request until the app has read the rest, then sends both. It plays the case five times with fresh data and alternates whose request goes first. The report says how often a check failed and who went first. Opening both pages together also warms up the app, for example with a second database connection.
 
-Check what holds whoever goes first, such as that exactly one of the two is refused, and not who gets the camera.
+Check what holds whoever goes first, such as that exactly one of the two is refused, and not who gets the camera. If the old build also passes or fails depending on who is first, the case stays at **could not check**.
+
+Only two people can act at the same moment, and no step of an extension can be one of the two. Every reading comes after both replies, so a case can't check what the page shows while it waits.
 
 Each step of the pair needs a request of its own. That can be a form, a link, a save with Fetch or XHR, or a `request` step. If one click saves a profile before requesting the camera, vostride retries on fresh data to bring the two loan requests together. Only attempts where they met count.
 
@@ -222,7 +226,7 @@ To check that the page keeps the latest selection, mark the second action in the
 "checks": [{ "id": "latest", "reading": "town", "equals": "Hill" }]
 ```
 
-vostride holds the first action's Fetch and XHR replies until the marked actions finish. Mark several steps in a row to type a new name and press Search before the reply. If the page disables, hides or covers the control or option until it answers, vostride tries the blocked input once after delivery. If two controls match, the case stops even when both are disabled. vostride checks the final page even when the app ignores a click or cancels the earlier request.
+vostride holds the first action's Fetch and XHR replies until the marked actions finish. Mark several steps in a row to type a new name and press Search before the reply. If the page disables, hides or covers the control or option until it answers, vostride tries the blocked input once after delivery. If two controls match, the case stops even when both are disabled. vostride checks the final page even when the app ignores a click or cancels the earlier request. One passing try is enough, also for a fix, because vostride decides the order.
 
 The same case works with plain links or a list filtered locally. A reply over a live connection leaves the case at **could not check**, and so does a first action that only loads pictures or a script. An `open`, `reload` or `back` step needs a fetch or XHR of its own to supply a late reply.
 

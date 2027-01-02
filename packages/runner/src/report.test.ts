@@ -719,6 +719,16 @@ test('an interrupted sequence never suggests that an uncreated file was download
   expect(output).not.toContain('downloads')
 })
 
+test('checks that were stopped before they began quote their promise once', () => {
+  const run = fixed()
+  run.answer = 'could not check'
+  run.stop = 'stopped'
+  run.recordings[0]!.checks.push({ id: 'first', reading: 'csv', says: 'Lime' })
+  run.cases = ['packets', 'first'].map(check =>
+    ({ ...subject, check, answer: 'could not check', reason: 'stopped', details: 'The case was stopped.', restsOn: [] }))
+  expect(facts(run)).toContain(`open    ${promise}\n        Promised   “${words}” (runs/8/builds/before/README.md:8)\n        Missing    The`)
+})
+
 test('several checks give one line for a promise, with the original request quoted', () => {
   const run = fixed()
   run.request = 'Include all seeds, even samples.'

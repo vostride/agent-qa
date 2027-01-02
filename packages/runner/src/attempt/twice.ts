@@ -33,7 +33,7 @@ export function clicked(result: Result, action: Action, { sent = [], live, unpro
   if ('details' in result) return { missed: result }
   const own = new Set(sent.map(seenByTab))
   if (!result.requests.some(request => own.has(seenByProxy(request)))) {
-    return { missed: unsent(action, 'Try a click that sends a request.') }
+    return { missed: unsent(action, 'Try a click that saves something.') }
   }
   if (unproven === 'too slow') return miss(action.as + '’s second click came too late.')
   if (unproven) return miss(action.as + '’s browser sent only one form for both clicks.')

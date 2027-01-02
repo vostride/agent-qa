@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { text } from 'node:stream/consumers'
-import type { Asked, Proposal, Recording, Source } from '../packages/protocol/src/cases.ts'
+import type { Asked, Proposal, Recording, Source, Step } from '../packages/protocol/src/cases.ts'
 import { expect } from 'vitest'
 import { fakeClaude } from './claude/fake.ts'
 import { loadRun } from '../packages/runner/src/store.ts'
@@ -102,6 +102,7 @@ type Script = {
   rest?: Call[]
   dropped?: Call[0] // The answer to it never reaches Claude
   word?: object
+  hasty?: boolean // The second reader first takes the steps one after the other
   hangs?: { when: 'before' | 'after' | 'review', file: string }
   missed?: { source: Source, after?: string, until?: string }[] // "after" is what has to be covered before the reader notices
   later?: Call[] // What is tried for something noticed like that
@@ -144,18 +145,23 @@ const claude = (script: Script, problems: string) => fakeClaude(async ({ tools, 
     } else if (tools.includes('validate')) {
       await pause('before')
       const { steps, readings, readAfter = {} } = job.recording
-      await ask('begin', { build: 'after' })
-      // What a later step takes away has to be read before it.
-      const stops = Map.groupBy(Object.keys(readings), key => Number(readAfter[key] ?? steps.length))
-      const seen: { id: string }[] = []
-      let sent = 0
-      for (const stop of stops.keys().toArray().toSorted((a, b) => a - b)) {
-        if (stop > sent) await ask('act', { steps: steps.slice(sent, stop) })
-        sent = stop
-        const answer = await ask('read', { readings: Object.fromEntries(stops.get(stop)!.map(key => [key, readings[key]])) })
-        seen.push(...Object.values<{ id: string }>(JSON.parse(answer)))
+      async function visit(steps: Step[], answer?: 'refused') {
+        const attempt = await ask('begin', { build: 'after' })
+        // What a later step takes away has to be read before it.
+        const stops = Map.groupBy(Object.keys(readings), key => Number(readAfter[key] ?? steps.length))
+        const seen: { id: string }[] = []
+        let sent = 0
+        for (const stop of stops.keys().toArray().toSorted((a, b) => a - b)) {
+          if (stop > sent) await ask('act', { steps: steps.slice(sent, stop) })
+          sent = stop
+          const answer = await ask('read', { readings: Object.fromEntries(stops.get(stop)!.map(key => [key, readings[key]])) })
+          seen.push(...Object.values<{ id: string }>(JSON.parse(answer)))
+        }
+        if (answer) await ask('end', { attempt })
+        await ask('validate', { old: false, proof: { readings: seen.map(r => r.id) }, word: 'real', because: 'It is not there.', ...script.word }, answer)
       }
-      await ask('validate', { old: false, proof: { readings: seen.map(r => r.id) }, word: 'real', because: 'It is not there.', ...script.word })
+      if (script.hasty) await visit(steps.map((step: Step) => ({ ...step, when: undefined })), 'refused')
+      await visit(steps)
       await pause('after')
     } else if (tools.includes('review') && script.silent) return finish()
     else if (tools.includes('review')) {

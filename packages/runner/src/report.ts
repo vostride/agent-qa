@@ -179,7 +179,8 @@ export function render(run: Run) {
     }
     if (missing.length || pending.length) {
       // When one extension stops the attempt, every unfinished check points to the same error.
-      const groups = Map.groupBy(pending, item => item.restsOn.find(id => {
+      // Checks that never began can have the same to say.
+      const groups = Map.groupBy(pending, item => !item.restsOn.length ? JSON.stringify(details(item, promise)) : item.restsOn.find(id => {
         const proof = proofs.get(id)
         return proof?.failure?.kind === 'extension' || proof?.trace.stop?.cause === 'extension'
       }) ?? item)
